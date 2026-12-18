@@ -1,0 +1,71 @@
+# Contributing
+
+## Requirements
+
+- Stable Rust, installed with [rustup](https://rustup.rs) (`rust-toolchain.toml` selects it).
+- Python 3 for the demo servers (standard library only).
+- macOS, for now.
+
+## Build and test
+
+```sh
+cargo run -- examples/devusher.json
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+## Code layout
+
+- `src/platform/` is the only place with `#[cfg(target_os = ...)]`; `macos.rs` and `generic.rs`
+  export the same items (the contract is documented in `platform/mod.rs`).
+- `layout.rs` is pure geometry, `app.rs` holds the window, tabs and health handling, `config.rs`,
+  `health.rs` and `ipc.rs` are GUI-free.
+- Unit tests live in `tests.rs` submodules (`src/config/tests.rs`, `src/ipc/tests.rs`,
+  `src/health/tests.rs`) next to the code they test.
+- IPC messages are a strict grammar (`src/ipc.rs`) and tabs may only send `nav`.
+- The toolbar URL depends on `keys.js` sending `nav`: a tab only counts as loaded, and its address
+  is only read, after that script reports an http(s) page.
+- Every shortcut belongs to the native macOS menu, not to injected scripts.
+- In debug builds, right-click > Inspect Element also works on the sidebar and the toolbar (cramped:
+  their containers are 240 px wide and 40 px high); release builds only allow inspecting tabs.
+
+## Manual test checklist (macOS)
+
+Run the demo (see [examples/README.md](examples/README.md)) and check:
+
+- [ ] `cargo run` opens the window with sidebar and the first tab side by side
+- [ ] switching tabs keeps each page's state (scroll position, text typed in a form)
+- [ ] after any resize (drag, maximize, restore) the sidebar stays 240 px wide and the active tab fills the rest with no visible gap or overlap; switching to a previously hidden tab afterwards also fills it correctly
+- [ ] the toolbar sits above the active tab at x = 240 and keeps that after any resize; the URL field cannot be edited
+- [ ] `Cmd+1..9`, `Cmd+R`, `Cmd+[`, `Cmd+]`, `Cmd+Alt+I` work **while a page has focus**, while the sidebar has focus, and in a tab whose service is down (Never started); the Tabs menu lists the first nine services by name
+- [ ] back, forward and reload work with the buttons and with `Cmd+[` / `Cmd+]`
+- [ ] `Cmd+Alt+I` opens the inspector docked at the bottom of the active tab's area only; the sidebar and toolbar do not move. Moving it into its own window and pressing `Cmd+Alt+I` again in another tab opens that one docked at the bottom
+- [ ] resizing the window (drag, maximize, restore) with the inspector docked and with it undocked keeps the sidebar, the toolbar and the tab area (page plus docked inspector) in place with no gap or overlap
+- [ ] with the inspector docked, switching to another tab hides it and switching back shows it again inside that tab
+- [ ] right-click > Inspect Element also works and, if it opens docked, stays inside the active tab's area
+- [ ] after clicking a link or an SPA route change the URL field updates within about 1 s; switching tabs shows that tab's URL
+- [ ] starting the app while the first service is down does not crash, switches the first tab to the "not loaded" page within ~3 s (as soon as its dot turns red) with the configured URL muted in the URL field, and the tab fills itself once the service is up
+- [ ] Never started shows the "not loaded" page (service name, URL, "Nothing is listening on 127.0.0.1:8106", the Cmd+R hint) and the configured URL muted in the URL field with the tooltip "Not loaded yet"; `Cmd+R` keeps showing that page and does not go blank
+- [ ] Slow start, opened right after launching the demo servers, shows the "not loaded" page at first and fills itself when its dot turns green; the URL field then switches to the real address in the normal style
+- [ ] switching between a loaded tab and Never started shows the right URL field state for each one (normal real address vs. muted configured URL)
+- [ ] start devusher **before** the demo servers and open the Slow start and Flaky tabs: each fills itself as soon as its dot turns green, without pressing reload
+- [ ] dots go green within ~3 s of a demo service coming up and red within ~5 s of it going down (two failed checks in a row are needed; watch Flaky and Slow start); a service with `check: "none"` stays grey
+- [ ] stop a demo server while its tab shows a real page (Ctrl+C in terminal 1 while Page A is open, or just watch Flaky): after about 4 s the tab turns into the "not loaded" page and the URL field shows the configured URL muted; start it again and the tab loads by itself. The page's state (scroll position, typed text) is lost
+- [ ] copy/paste and `Cmd+Q` work
+- [ ] an HTTPS service using a `mkcert` certificate loads
+- [ ] in External links, clicking the `target=_blank` links does nothing and does not crash; the off-origin link opens example.com in the same tab and `Cmd+[` comes back
+- [ ] a tab page can only send `nav`: `window.ipc.postMessage("tab:1")`, `"reload"` or `"select:999"` from a tab's DevTools console is ignored and nothing crashes
+
+## Known limitations (macOS)
+
+- `target="_blank"` links (and `window.open`) are ignored. wry 0.45 aborts on new-window
+  navigations, so devusher swizzles wry's navigation delegate to cancel them; re-test and remove
+  the guard (`platform/macos.rs`) when upgrading wry.
+- The docked inspector relies on a private WebKit preference (the "inspector starts attached" and
+  "attachment side" user defaults), which WebKit may change.
+
+## License
+
+devusher is released under the MIT license, see [LICENSE](LICENSE). By contributing you agree
+that your contributions are licensed under it.
