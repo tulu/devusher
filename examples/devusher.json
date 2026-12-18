@@ -1,0 +1,22 @@
+{
+  "services": [
+    { "name": "Page A", "group": "demo apps", "url": "http://127.0.0.1:8101" },
+    { "name": "Page B", "group": "demo apps", "url": "http://127.0.0.1:8102" },
+    { "name": "SPA", "group": "demo apps", "url": "http://127.0.0.1:8103" },
+    { "name": "Cookies", "group": "demo apps", "url": "http://127.0.0.1:8111" },
+    { "name": "External links", "group": "demo apps", "url": "http://127.0.0.1:8112" },
+    {
+      "name": "Page A again, under a very long service name that must not break the sidebar",
+      "group": "demo apps",
+      "url": "http://127.0.0.1:8101/long-name"
+    },
+    { "name": "Slow start", "group": "edge cases", "url": "http://127.0.0.1:8104" },
+    { "name": "Flaky", "group": "edge cases", "url": "http://127.0.0.1:8105" },
+    { "name": "Never started", "group": "edge cases", "url": "http://127.0.0.1:8106" },
+    { "name": "HTTP errors", "group": "edge cases", "url": "http://127.0.0.1:8108" },
+    { "name": "Redirect", "group": "edge cases", "url": "http://127.0.0.1:8109" },
+    { "name": "Frame-hostile", "group": "edge cases", "url": "http://127.0.0.1:8110" },
+    { "name": "TCP only", "group": "edge cases", "tcp": 8107 },
+    { "name": "example.com", "url": "https://example.com", "check": "none" }
+  ]
+}

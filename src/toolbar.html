@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark">
+<title>devusher toolbar</title>
+<style>
+  :root {
+    --bg: #1b1e24;
+    --field: #12141a;
+    --button-hover: #2b3140;
+    --text: #d7dae0;
+    --muted: #7d8590;
+    --border: #2b3140;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    -webkit-user-select: none;
+    user-select: none;
+    cursor: default;
+    overflow: hidden;
+  }
+  #bar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    height: 100%;
+    padding: 0 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  button {
+    flex: none;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text);
+    font-size: 16px;
+    line-height: 28px;
+    cursor: pointer;
+  }
+  button:hover { background: var(--button-hover); }
+  button:active { background: var(--border); }
+  #url {
+    flex: 1;
+    min-width: 0;
+    height: 28px;
+    margin-left: 6px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--field);
+    color: var(--text);
+    font: inherit;
+    -webkit-appearance: none;
+    appearance: none;
+    cursor: text;
+    -webkit-user-select: text;
+    user-select: text;
+    text-overflow: ellipsis;
+  }
+  #url:focus { outline: 1px solid var(--muted); }
+  #url.unloaded { color: var(--muted); font-style: italic; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <button id="back" title="Back" aria-label="Back">&#x2039;</button>
+  <button id="forward" title="Forward" aria-label="Forward">&#x203A;</button>
+  <button id="reload" title="Reload (Cmd+R)" aria-label="Reload">&#x21BB;</button>
+  <!-- Display only: the address of the active tab. It cannot be edited. -->
+  <input id="url" type="text" readonly spellcheck="false" aria-label="Address of the active tab">
+</div>
+<script>
+  function send(message) {
+    if (window.ipc && typeof window.ipc.postMessage === "function") {
+      window.ipc.postMessage(message);
+    }
+  }
+
+  document.getElementById("back").addEventListener("click", function () { send("back"); });
+  document.getElementById("forward").addEventListener("click", function () { send("forward"); });
+  document.getElementById("reload").addEventListener("click", function () { send("reload"); });
+
+  var field = document.getElementById("url");
+
+  // Called by the host. The value is page-controlled text: it only ever goes
+  // into an input's value, never into markup. `loaded` is false while the
+  // active tab shows nothing yet; `url` is then the configured address.
+  window.setUrl = function (url, loaded) {
+    field.value = url;
+    field.classList.toggle("unloaded", !loaded);
+    field.title = loaded || url === "" ? url : "Not loaded yet";
+  };
+
+  send("ready");
+</script>
+</body>
+</html>

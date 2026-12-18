@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>devusher</title>
+<style>
+  :root {
+    --bg: #16181d;
+    --card: #1b1e24;
+    --text: #d7dae0;
+    --muted: #7d8590;
+    --border: #2b3140;
+    --down: #f85149;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    cursor: default;
+  }
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+  }
+  #card {
+    width: 100%;
+    max-width: 520px;
+    padding: 24px 28px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--card);
+  }
+  #title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0 0 6px;
+    font-size: 17px;
+    font-weight: 600;
+  }
+  .dot {
+    flex: none;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--down);
+  }
+  #name {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  #url {
+    margin: 0 0 18px;
+    color: var(--muted);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+    word-break: break-all;
+    -webkit-user-select: text;
+    user-select: text;
+    cursor: text;
+  }
+  #reason { margin: 0 0 8px; }
+  #hint { margin: 0; color: var(--muted); }
+</style>
+</head>
+<body>
+<div id="card">
+  <h1 id="title"><span class="dot"></span><span id="name"></span></h1>
+  <p id="url"></p>
+  <p id="reason"></p>
+  <p id="hint">This tab loads by itself as soon as the service is up. Press Cmd+R to retry now.</p>
+</div>
+<script>
+  // Replaced by the host. Everything is rendered as text, never as markup.
+  var data = __DATA__;
+
+  document.getElementById("name").textContent = data.name;
+  document.getElementById("url").textContent = data.url;
+  document.getElementById("reason").textContent = data.reason;
+  document.title = data.name;
+</script>
+</body>
+</html>
