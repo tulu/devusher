@@ -22,6 +22,58 @@ If every dot is red and the tabs say "Nothing is listening on …", the demo ser
 start terminal 1. A tab whose service is down shows that page instead of the site (also the first
 tab, as soon as devusher learns the service is down), and loads by itself once the dot turns green.
 
+## Without the window
+
+`--list` and `--check` print to the terminal and exit; they never open a window. `--list` reads
+the config only (no network):
+
+```sh
+cargo run -- --list examples/devusher.json
+```
+
+```text
+Page A                                                                        http://127.0.0.1:8101            tcp   tab
+Page B                                                                        http://127.0.0.1:8102            tcp   tab
+…
+TCP only                                                                      tcp 8107                         tcp   no tab
+example.com                                                                   https://example.com              none  tab
+```
+
+`--check` connects to every service once. With the demo servers running (terminal 1), wait about
+15 s for Slow start, then:
+
+```sh
+cargo run -- --check examples/devusher.json
+```
+
+```text
+up       Page A                                                                        127.0.0.1:8101
+…
+up       Slow start                                                                    127.0.0.1:8104
+up       Flaky                                                                         127.0.0.1:8105
+down     Never started                                                                 127.0.0.1:8106
+…
+up       TCP only                                                                      localhost:8107
+unknown  example.com                                                                   -
+```
+
+The exit code is 3 even then, because Never started is down on purpose (Flaky and, during its
+first 15 s, Slow start can be down too). `example.com` is `unknown` because of its
+`"check": "none"`, and `unknown` never makes `--check` fail. With the demo servers off, every
+checked service is `down`:
+
+```text
+down     Page A                                                                        127.0.0.1:8101
+…
+down     TCP only                                                                      localhost:8107
+unknown  example.com                                                                   -
+```
+
+Add `--json` to either command for machine-readable output (the fields are documented in the
+[README](../README.md#json-output)), and see the exit code with `echo $?`.
+
+## The example config
+
 The example [`devusher.json`](devusher.json) lists every demo service, plus
 `https://example.com` with `"check": "none"` (grey dot) and a service with a very long name. It
 has more than nine tabs, so the `Cmd+1..9` hints stop at the ninth, and it uses two `group`

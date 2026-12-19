@@ -10,6 +10,7 @@
 
 ```sh
 cargo run -- examples/devusher.json
+cargo run -- --check examples/devusher.json   # headless, no window
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
@@ -32,8 +33,15 @@ Running the three commands from "Build and test" locally before pushing avoids r
   export the same items (the contract is documented in `platform/mod.rs`).
 - `layout.rs` is pure geometry, `app.rs` holds the window, tabs and health handling, `config.rs`,
   `health.rs` and `ipc.rs` are GUI-free.
+- `cli.rs` parses the command line and `report.rs` formats the `--list` / `--check` output; both
+  are pure. `main.rs` handles `--help`, `--version`, `--list` and `--check` before any tao, wry or
+  `platform::*` call, so these modes never open a window.
 - Unit tests live in `tests.rs` submodules (`src/config/tests.rs`, `src/ipc/tests.rs`,
-  `src/health/tests.rs`) next to the code they test.
+  `src/health/tests.rs`, `src/cli/tests.rs`, `src/report/tests.rs`) next to the code they test.
+- `tests/cli.rs` runs the real binary in its headless modes (`--help`, `--version`, `--list`,
+  `--check`, config and usage errors). They need no display, open no window and only connect to
+  local listeners the tests start, so they run anywhere `cargo test` runs, CI included. Keep it
+  that way: a new integration test must not start the window.
 - IPC messages are a strict grammar (`src/ipc.rs`) and tabs may only send `nav`.
 - The toolbar URL depends on `keys.js` sending `nav`: a tab only counts as loaded, and its address
   is only read, after that script reports an http(s) page.

@@ -22,6 +22,8 @@ pub struct Service {
     pub group: Option<String>,
     /// A service with a `url` gets a tab.
     pub url: Option<String>,
+    /// The `tcp` port as written in the config, even when `check: "none"` ignores it.
+    pub tcp: Option<u16>,
     /// What the health thread connects to. `None` means "no check" (grey dot).
     pub health: Option<Target>,
 }
@@ -241,6 +243,7 @@ fn validate_service(index: usize, raw: RawService) -> Result<Service, ConfigErro
         name,
         group: raw.group,
         url: raw.url,
+        tcp: tcp_port,
         health,
     })
 }

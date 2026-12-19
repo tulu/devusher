@@ -32,7 +32,7 @@ devusher is in early development and is not published yet. For now, build it fro
 stable Rust toolchain ([rustup](https://rustup.rs)):
 
 ```sh
-git clone <this repository>
+git clone https://github.com/tulu/devusher.git
 cd devusher
 cargo build --release
 # the binary is target/release/devusher
@@ -64,6 +64,8 @@ Then, from that directory:
 devusher                 # reads ./devusher.json
 devusher path/to/config  # or pass a path
 ```
+
+See [Command line](#command-line) for `--list`, `--check` and the other options.
 
 If there is no devusher.json in the current directory, devusher prints a hint and exits.
 
@@ -100,6 +102,146 @@ in a row, so a busy dev server does not flicker.
 | `Cmd+R` | Reload the active tab |
 | `Cmd+[` / `Cmd+]` | Back / forward |
 | `Cmd+Alt+I` | Open the Web Inspector of the active tab |
+
+## Command line
+
+```sh
+devusher [options] [path]
+```
+
+| Option | Meaning |
+|---|---|
+| `[path]` | Config file. Defaults to `./devusher.json`. |
+| `-c <path>`, `--config <path>`, `--config=<path>` | Same as `[path]`. Giving the config more than once is an error. |
+| `--list` | Print the configured services and exit. No network. |
+| `--check` | Check every service once, print the results and exit. |
+| `--json` | With `--list` or `--check`: print JSON instead of text. |
+| `-h`, `--help` | Print the help and exit. |
+| `-V`, `--version` | Print the version and exit. |
+
+Without `--list` or `--check`, devusher opens its window. `--list`, `--check`, `--help` and
+`--version` never open a window and work without a display (over SSH, in CI).
+
+`--list` prints one line per service, in config order: name, address (the URL, or `tcp <port>`),
+check (`tcp` or `none`) and `tab` or `no tab`.
+
+`--check` connects to every service once, all at the same time, with a 1 second timeout, and prints
+one line per service: `up`, `down` or `unknown`, the name and the address checked (`-` when there
+is none). `unknown` means the service is not checked (`"check": "none"`, or a host that is not
+polled; see [Configuration](#configuration)), as with the grey dot.
+
+With this config (and something listening on port 3000, nothing on 5672):
+
+```json
+{
+  "services": [
+    { "name": "Web", "url": "http://localhost:3000" },
+    { "name": "RabbitMQ", "tcp": 5672 },
+    { "name": "Console", "url": "https://console.example.com", "check": "none" }
+  ]
+}
+```
+
+```text
+$ devusher --list
+Web       http://localhost:3000        tcp   tab
+RabbitMQ  tcp 5672                     tcp   no tab
+Console   https://console.example.com  none  tab
+$ devusher --check
+up       Web       localhost:3000
+down     RabbitMQ  localhost:5672
+unknown  Console   -
+```
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | OK. With `--check`: no service is down (`unknown` does not count). |
+| `1` | Config or usage error (missing or invalid config, unknown option). |
+| `2` | The window could not be created. |
+| `3` | `--check`: at least one service is down. |
+
+### JSON output
+
+For the config above, `devusher --list --json` prints an array with one object per service:
+
+```json
+[
+  {
+    "name": "Web",
+    "url": "http://localhost:3000",
+    "tcp": null,
+    "check": "tcp",
+    "has_tab": true
+  },
+  {
+    "name": "RabbitMQ",
+    "url": null,
+    "tcp": 5672,
+    "check": "tcp",
+    "has_tab": false
+  },
+  {
+    "name": "Console",
+    "url": "https://console.example.com",
+    "tcp": null,
+    "check": "none",
+    "has_tab": true
+  }
+]
+```
+
+| Field | Type |
+|---|---|
+| `name` | string |
+| `url` | string, or `null` when the service has no `url` |
+| `tcp` | number, or `null` when the service has no `tcp` |
+| `check` | `"tcp"` or `"none"` |
+| `has_tab` | boolean |
+
+and `devusher --check --json` prints (exit code 3, because RabbitMQ is down):
+
+```json
+[
+  {
+    "name": "Web",
+    "status": "up",
+    "target": "localhost:3000"
+  },
+  {
+    "name": "RabbitMQ",
+    "status": "down",
+    "target": "localhost:5672"
+  },
+  {
+    "name": "Console",
+    "status": "unknown",
+    "target": null
+  }
+]
+```
+
+| Field | Type |
+|---|---|
+| `name` | string |
+| `status` | `"up"`, `"down"` or `"unknown"` |
+| `target` | `"host:port"` that was checked (`"[::1]:port"` for IPv6), or `null` when not checked |
+
+These field names are stable: they will not be renamed without a new major version.
+
+For example, in a script or a CI step that needs every service up before running end-to-end tests
+(it also works under `set -e`, as in GitHub Actions):
+
+```sh
+status=0
+devusher --check --json > health.json || status=$?
+if [ "$status" -eq 3 ]; then
+  echo "These services are down:"
+  jq -r '.[] | select(.status == "down") | "  \(.name) (\(.target))"' health.json
+fi
+exit "$status"
+```
 
 ## Good to know
 

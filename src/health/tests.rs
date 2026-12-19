@@ -160,6 +160,26 @@ fn no_target_means_unknown() {
 }
 
 #[test]
+fn check_all_keeps_the_input_order() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let up = listener.local_addr().unwrap().port();
+    let down = {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let targets = vec![
+        Some(Target::new("127.0.0.1", down)),
+        None,
+        Some(Target::new("127.0.0.1", up)),
+    ];
+    assert_eq!(
+        check_all(&targets, CHECK_ONCE_TIMEOUT),
+        vec![Status::Down, Status::Unknown, Status::Up]
+    );
+    assert_eq!(check_all(&[], CHECK_ONCE_TIMEOUT), vec![]);
+}
+
+#[test]
 fn status_wire_names() {
     assert_eq!(Status::Up.as_str(), "up");
     assert_eq!(Status::Down.as_str(), "down");
