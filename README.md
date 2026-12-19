@@ -4,6 +4,8 @@
   <img src="assets/icon.png" alt="devusher icon" width="128">
 </p>
 
+[![CI](https://github.com/tulu/devusher/actions/workflows/ci.yml/badge.svg)](https://github.com/tulu/devusher/actions/workflows/ci.yml)
+
 **One window for all your local dev services.**
 
 A monorepo can easily have a dozen things listening on localhost: apps, APIs, mail catchers,
