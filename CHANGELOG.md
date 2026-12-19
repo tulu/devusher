@@ -11,11 +11,21 @@ breaking changes).
 
 - Native window with a sidebar of services, one tab per service and a status dot (macOS).
 - Toolbar with back, forward, reload and a read-only address bar.
-- "Not loaded" page for tabs whose service is down; the tab loads by itself when it comes up.
+- "Not loaded" page for tabs whose service stops answering; the tab loads by itself when it answers
+  again.
 - Keyboard shortcuts: Cmd+1..9, Cmd+R, Cmd+[, Cmd+], Cmd+Alt+I.
 - Web Inspector docked inside the active tab.
 - `--list` and `--check` (with `--json`) run without a window.
 - `--config`, `--config=<path>`, `--help` and `--version`.
+- `check: "http"`: a service is up when `GET` on its URL (or `path`) answers below 500 within
+  `timeout_ms`. The dot turns red when the endpoint answers 500 or higher, but the tab still loads
+  its page; the "not loaded" page appears only when nothing answers. `https://` URLs fall back to a
+  `tcp` check with a warning.
+- `check: "docker"`: a service is up when its Docker `container` is running (and healthy, if it has
+  a healthcheck). Restarting and paused containers count as down. The Docker socket is found through
+  `DOCKER_HOST` (`unix://`), `~/.docker/run/docker.sock` or `/var/run/docker.sock`.
+- `--list` and `--check` show and report the new check kinds; in `--check --json`, `target` is
+  `host:port`, `http://host:port/path` or `docker:<container>`.
 - App icon.
 - CI on GitHub Actions.
 

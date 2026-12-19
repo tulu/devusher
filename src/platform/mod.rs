@@ -24,17 +24,29 @@
 //!   shortcut. Custom items reach the app as `UserEvent::Ipc(Source::Menu, id)`.
 //! - `open_inspector(&WebView)`: opens the Web Inspector of a tab webview the
 //!   host created.
+//! - `connect_unix(path: &Path, timeout: Duration) -> io::Result<Box<dyn Stream>>`:
+//!   connects to the unix socket at `path`, with `timeout` as its read and
+//!   write timeouts. On platforms without unix sockets it returns an
+//!   `ErrorKind::Unsupported` error. Needs no display, so the headless modes
+//!   may call it.
 
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::{
-    configure_window, install_menu, open_inspector, set_app_icon, setup_after_first_webview, Pane,
+    configure_window, connect_unix, install_menu, open_inspector, set_app_icon,
+    setup_after_first_webview, Pane,
 };
 
 #[cfg(not(target_os = "macos"))]
 mod generic;
 #[cfg(not(target_os = "macos"))]
 pub use generic::{
-    configure_window, install_menu, open_inspector, set_app_icon, setup_after_first_webview, Pane,
+    configure_window, connect_unix, install_menu, open_inspector, set_app_icon,
+    setup_after_first_webview, Pane,
 };
+
+/// A connected byte stream, as returned by `connect_unix`.
+pub trait Stream: std::io::Read + std::io::Write {}
+
+impl<T: std::io::Read + std::io::Write> Stream for T {}

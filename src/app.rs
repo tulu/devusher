@@ -8,7 +8,7 @@ use tao::event_loop::EventLoopProxy;
 use tao::window::Window;
 
 use crate::config::Service;
-use crate::health::{Status, Target};
+use crate::health::{Check, Report, Status};
 use crate::ipc::{
     decide, decode_url_payload, is_http_url, render_placeholder_html, render_sidebar_html,
     set_active_script, set_status_script, set_url_script, tab_services, Action, Source,
@@ -56,7 +56,11 @@ pub struct App {
     /// Service indices that have a tab, in config order.
     tab_services: Vec<usize>,
     active: Option<usize>,
+    /// Health of each service: the sidebar dots.
     statuses: Vec<Status>,
+    /// Reachability of each service: drives the tabs (placeholder, loading
+    /// when the service comes back, reload).
+    reach: Vec<Status>,
     /// True once the toolbar sent `ready` (`window.setUrl` is defined).
     toolbar_ready: bool,
     /// Address currently shown (or waiting to be shown) in the toolbar.
@@ -101,6 +105,7 @@ impl App {
         let tab_services = tab_services(&services);
         let tabs = services.iter().map(|_| None).collect();
         let statuses = vec![Status::Unknown; services.len()];
+        let reach = statuses.clone();
         Ok(App {
             sidebar,
             toolbar,
@@ -111,6 +116,7 @@ impl App {
             tab_services,
             active: None,
             statuses,
+            reach,
             toolbar_ready: false,
             shown_url: String::new(),
             shown_loaded: false,
@@ -118,7 +124,7 @@ impl App {
     }
 
     /// What the health thread checks, one entry per service in config order.
-    pub fn health_targets(&self) -> Vec<Option<Target>> {
+    pub fn health_checks(&self) -> Vec<Option<Check>> {
         self.services.iter().map(|s| s.health.clone()).collect()
     }
 
@@ -224,16 +230,19 @@ impl App {
         self.refresh_url();
     }
 
-    /// Applies a health update. When a service goes down its tab shows the
-    /// placeholder, even if it had a real page (that page's state is lost),
-    /// and from then on behaves like a tab that never loaded: it loads its URL
-    /// once the service comes up. This also covers a first tab created before
-    /// the first health result, whose failed load WKWebView shows as blank.
-    pub fn set_statuses(&mut self, statuses: Vec<Status>) {
-        if statuses.len() != self.services.len() {
+    /// Applies a health report: `dots` go to the sidebar, `reach` drives the
+    /// tabs. When a service becomes unreachable its tab shows the placeholder,
+    /// even if it had a real page (that page's state is lost), and from then
+    /// on behaves like a tab that never loaded: it loads its URL once the
+    /// service is reachable again. This also covers a first tab created before
+    /// the first result, whose failed load WKWebView shows as blank. An
+    /// unhealthy but reachable service (HTTP 503) keeps showing its page.
+    pub fn set_statuses(&mut self, report: Report) {
+        let Report { dots, reach } = report;
+        if dots.len() != self.services.len() || reach.len() != self.services.len() {
             return;
         }
-        for (index, (&previous, &new)) in self.statuses.iter().zip(&statuses).enumerate() {
+        for (index, (&previous, &new)) in self.reach.iter().zip(&reach).enumerate() {
             let Some(Some(tab)) = self.tabs.get_mut(index) else {
                 continue;
             };
@@ -249,7 +258,8 @@ impl App {
                 }
             }
         }
-        self.statuses = statuses;
+        self.statuses = dots;
+        self.reach = reach;
         self.send_status();
         self.refresh_url();
     }
@@ -309,8 +319,9 @@ impl App {
         }
     }
 
-    /// Reloads the active tab. A tab that never loaded (its service was down)
-    /// has no page to reload: while the service is still down the placeholder
+    /// Reloads the active tab. A tab that never loaded (its service was
+    /// unreachable) has no page to reload: while the service is still
+    /// unreachable the placeholder
     /// is rendered again (no point navigating to a dead URL), otherwise the
     /// configured URL is loaded again.
     fn reload_active(&mut self) {
@@ -318,7 +329,7 @@ impl App {
             return;
         };
         let placeholder =
-            (self.statuses.get(index) == Some(&Status::Down)).then(|| self.placeholder_html(index));
+            (self.reach.get(index) == Some(&Status::Down)).then(|| self.placeholder_html(index));
         let Some(Some(tab)) = self.tabs.get_mut(index) else {
             return;
         };
@@ -392,10 +403,10 @@ impl App {
             return false;
         };
 
-        // A service that is known to be down gets the placeholder instead of
-        // a dead URL (WKWebView would stay blank). Unknown or up loads the URL.
-        let placeholder =
-            (self.statuses[index] == Status::Down).then(|| self.placeholder_html(index));
+        // A service that is known to be unreachable gets the placeholder
+        // instead of a dead URL (WKWebView would stay blank). Unknown or
+        // reachable loads the URL.
+        let placeholder = (self.reach[index] == Status::Down).then(|| self.placeholder_html(index));
         let content = window_layout(&self.window).content;
         let ipc_proxy = self.proxy.clone();
         let built = Pane::build(&self.window, content, false, |builder| {
@@ -439,10 +450,10 @@ fn forward_ipc(proxy: &EventLoopProxy<UserEvent>, source: Source, body: &str) {
     }
 }
 
-/// Whether a tab must load its URL because of a health change: its service
-/// went from Down to Up and the tab never loaded a document. Unknown -> Up is
-/// only the first health result for a service that was already up, whose tab
-/// is loading normally, so it does not count.
+/// Whether a tab must load its URL because of a reachability change: its
+/// service went from Down to Up and the tab never loaded a document. Unknown
+/// -> Up is only the first result for a service that was already up, whose
+/// tab is loading normally, so it does not count.
 fn should_load_on_status_change(previous: Status, new: Status, loaded: bool) -> bool {
     previous == Status::Down && new == Status::Up && !loaded
 }
@@ -456,8 +467,8 @@ fn should_probe(active: bool, loaded: bool, last_probe: Option<Instant>, now: In
     active && loaded && last_probe.is_none_or(|last| now.duration_since(last) >= MIN_PROBE_GAP)
 }
 
-/// Whether a tab must show the placeholder because of a health change: its
-/// service just went down (from Unknown or Up), whether or not the tab had a
+/// Whether a tab must show the placeholder because of a reachability change:
+/// its service just went down (from Unknown or Up), whether or not the tab had a
 /// real page. Down -> Down is not a change, so a placeholder already showing
 /// is kept.
 fn should_show_placeholder_on_status_change(previous: Status, new: Status) -> bool {
@@ -472,6 +483,7 @@ fn window_layout(window: &Window) -> Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::health::{Outcome, ServiceDebounce};
 
     #[test]
     fn a_blank_tab_loads_when_its_service_comes_up() {
@@ -593,6 +605,32 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_health_flap_with_reach_up_never_shows_the_placeholder_or_reloads() {
+        let mut service = ServiceDebounce::default();
+        let mut previous = Status::Unknown;
+        for health in [
+            Status::Up,
+            Status::Down,
+            Status::Down,
+            Status::Up,
+            Status::Down,
+            Status::Down,
+        ] {
+            service.update(Outcome {
+                health,
+                reachable: Status::Up,
+            });
+            let reach = service.reachable.status();
+            assert!(!should_show_placeholder_on_status_change(previous, reach));
+            assert!(!should_load_on_status_change(previous, reach, true));
+            previous = reach;
+        }
+        // The dot did go red.
+        assert_eq!(service.health.status(), Status::Down);
+        assert_eq!(service.reachable.status(), Status::Up);
     }
 
     #[test]

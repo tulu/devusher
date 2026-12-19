@@ -7,7 +7,7 @@
 use serde::Serialize;
 
 use crate::config::Service;
-use crate::health::{Status, Target};
+use crate::health::{Check, Status};
 
 /// Space between two text columns.
 const COLUMN_GAP: &str = "  ";
@@ -18,16 +18,13 @@ pub struct CheckResult<'a> {
     pub name: &'a str,
     pub status: Status,
     /// What was checked; `None` when the service has no check.
-    pub target: Option<&'a Target>,
+    pub target: Option<&'a Check>,
 }
 
-/// The check the app runs for this service: `"tcp"` or `"none"`.
+/// The check the app runs for this service: `"tcp"`, `"http"`, `"docker"` or
+/// `"none"`. An `http` check on an `https://` URL runs as `tcp`.
 pub fn check_kind(service: &Service) -> &'static str {
-    if service.health.is_some() {
-        "tcp"
-    } else {
-        "none"
-    }
+    service.health.as_ref().map_or("none", Check::kind)
 }
 
 /// The address shown by `--list`: the URL, or `tcp <port>` without one.
@@ -89,7 +86,7 @@ pub fn check_text(results: &[CheckResult]) -> String {
                 result.name.to_string(),
                 result
                     .target
-                    .map_or_else(|| "-".to_string(), Target::to_string),
+                    .map_or_else(|| "-".to_string(), Check::to_string),
             ]
         })
         .collect();
@@ -110,7 +107,7 @@ pub fn check_json(results: &[CheckResult]) -> String {
         .map(|result| CheckEntry {
             name: result.name,
             status: result.status.as_str(),
-            target: result.target.map(Target::to_string),
+            target: result.target.map(Check::to_string),
         })
         .collect();
     to_json(&entries)

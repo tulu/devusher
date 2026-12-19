@@ -1,5 +1,10 @@
 use super::*;
 use crate::health::Target;
+use std::time::Duration;
+
+fn tcp(host: &str, port: u16) -> Check {
+    Check::Tcp(Target::new(host, port))
+}
 
 fn service(name: &str, url: Option<&str>) -> Service {
     Service {
@@ -7,7 +12,7 @@ fn service(name: &str, url: Option<&str>) -> Service {
         group: None,
         url: url.map(str::to_string),
         tcp: None,
-        health: Some(Target::new("localhost", 1)),
+        health: Some(tcp("localhost", 1)),
     }
 }
 
@@ -494,20 +499,49 @@ fn set_url_script_marks_the_configured_address_as_not_loaded() {
 #[test]
 fn placeholder_reason_names_the_tcp_target() {
     assert_eq!(
-        placeholder_reason(Some(&Target::new("127.0.0.1", 8106))),
+        placeholder_reason(Some(&tcp("127.0.0.1", 8106))),
         "Nothing is listening on 127.0.0.1:8106"
     );
     assert_eq!(
-        placeholder_reason(Some(&Target::new("::1", 3000))),
+        placeholder_reason(Some(&tcp("::1", 3000))),
         "Nothing is listening on [::1]:3000"
     );
     assert_eq!(placeholder_reason(None), "The service is not answering");
 }
 
 #[test]
+fn placeholder_reason_per_kind_of_check() {
+    let http = Check::Http {
+        target: Target::new("127.0.0.1", 8113),
+        path: "/health".into(),
+        timeout: Duration::from_secs(2),
+    };
+    assert_eq!(
+        placeholder_reason(Some(&http)),
+        "Nothing is answering on 127.0.0.1:8113"
+    );
+    let http_v6 = Check::Http {
+        target: Target::new("::1", 3000),
+        path: "/".into(),
+        timeout: Duration::from_secs(2),
+    };
+    assert_eq!(
+        placeholder_reason(Some(&http_v6)),
+        "Nothing is answering on [::1]:3000"
+    );
+    let docker = Check::Docker {
+        container: "devusher-demo".into(),
+    };
+    assert_eq!(
+        placeholder_reason(Some(&docker)),
+        "Docker container devusher-demo is not running"
+    );
+}
+
+#[test]
 fn placeholder_html_carries_name_url_and_reason() {
     let mut s = service("Never started", Some("http://127.0.0.1:8106/"));
-    s.health = Some(Target::new("127.0.0.1", 8106));
+    s.health = Some(tcp("127.0.0.1", 8106));
     let html = render_placeholder_html("<script>var data = __DATA__;</script>", &s);
     let json = html
         .strip_prefix("<script>var data = ")

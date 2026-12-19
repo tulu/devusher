@@ -52,7 +52,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         status, headers, body = self.server.respond(self)
         data = body.encode("utf-8")
         self.send_response(status)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        if not any(name.lower() == "content-type" for name, _ in headers):
+            self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         for name, value in headers:
@@ -79,9 +80,17 @@ class DemoServer(http.server.ThreadingHTTPServer):
 
 # --- Responders: request handler -> (status, extra headers, HTML body) ---
 
+PLAIN_TEXT = [("Content-Type", "text/plain; charset=utf-8")]
+
+
+def request_path(request):
+    return request.path.split("?", 1)[0]
+
 
 def plain_page(letter, color):
     def respond(request):
+        if request_path(request) == "/health":
+            return 200, PLAIN_TEXT, "ok"
         body = (
             f"<h1>Demo page {letter}</h1>"
             "<p>Type something, scroll down, switch to another tab and come back: "
@@ -225,6 +234,18 @@ def cookies(request):
     return 200, headers, page("Cookies", body)
 
 
+def unhealthy_api(request):
+    if request_path(request) == "/health":
+        return 503, PLAIN_TEXT, "unhealthy"
+    body = (
+        "<h1>Unhealthy API</h1>"
+        "<p>This page answers normally, but <code>/health</code> answers "
+        "503 Service Unavailable, so a <code>check: \"http\"</code> on "
+        "<code>/health</code> reports it down.</p>"
+    )
+    return 200, [], page("Unhealthy API", body)
+
+
 def external_links(request):
     body = (
         "<h1>External links</h1>"
@@ -309,7 +330,7 @@ def run_tcp_silent(listener, stop):
 
 # (port, name, what it does, responder). Bound at startup, served until Ctrl+C.
 ALWAYS_ON = [
-    (8101, "Page A", "plain page: text input and 3000 px of scroll", plain_page("A", "#cde")),
+    (8101, "Page A", "plain page: text input, 3000 px of scroll, /health answers 200", plain_page("A", "#cde")),
     (8102, "Page B", "plain page with a different title", plain_page("B", "#edc")),
     (8103, "SPA", "changes its route with history.pushState", spa),
     (8108, "HTTP errors", "links to /404 and /500", http_errors),
@@ -317,6 +338,7 @@ ALWAYS_ON = [
     (8110, "Frame-hostile", "X-Frame-Options: DENY and a restrictive CSP", frame_hostile),
     (8111, "Cookies", "sets cookies and shows what it received", cookies),
     (8112, "External links", "target=_blank and off-origin links", external_links),
+    (8113, "Unhealthy API", "/ is a normal page, /health answers 503", unhealthy_api),
 ]
 
 

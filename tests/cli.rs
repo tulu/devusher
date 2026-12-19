@@ -1,10 +1,14 @@
 //! Runs the real binary in its headless modes. Nothing here opens a window or
-//! uses the external network: every check targets 127.0.0.1 or localhost.
+//! uses the external network: every check targets 127.0.0.1 or localhost, a
+//! fake HTTP server started by the test, or a fake Docker daemon on a unix
+//! socket in a temporary directory (never the real Docker).
 
 use std::fs;
+use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -48,8 +52,13 @@ struct Run {
 }
 
 fn devusher(dir: &Path, args: &[&str]) -> Run {
+    devusher_with_env(dir, args, &[])
+}
+
+fn devusher_with_env(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Run {
     let mut child = Command::new(BIN)
         .args(args)
+        .envs(env.iter().copied())
         .current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -363,4 +372,433 @@ fn config_equals_form_behaves_like_config_option() {
         missing.stderr,
         devusher(dir, &["--check", "--config", "nope.json"]).stderr
     );
+}
+
+/// Request lines (`GET /path HTTP/1.1`) received by a fake server.
+type RequestLog = Arc<Mutex<Vec<String>>>;
+
+/// Reads a request head, returning its request line. Reading the whole head
+/// keeps the close from resetting the connection.
+fn read_request_line(stream: impl std::io::Read) -> String {
+    let mut reader = BufReader::new(stream);
+    let mut first = String::new();
+    let _ = reader.read_line(&mut first);
+    let mut line = String::new();
+    while reader.read_line(&mut line).is_ok_and(|read| read > 2) {
+        line.clear();
+    }
+    first.trim_end().to_string()
+}
+
+/// A fake HTTP server on 127.0.0.1: `/ok` answers 200, `/missing` 404,
+/// `/boom` 500, `/unavailable` 503 and `/hang` never answers. It records every request line.
+fn fake_http_server() -> (u16, RequestLog) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let log = RequestLog::default();
+    let seen = Arc::clone(&log);
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let seen = Arc::clone(&seen);
+            thread::spawn(move || {
+                let mut stream = stream;
+                let request = read_request_line(&stream);
+                seen.lock().unwrap().push(request.clone());
+                let status = match request.split(' ').nth(1) {
+                    Some("/ok") => "200 OK",
+                    Some("/missing") => "404 Not Found",
+                    Some("/boom") => "500 Internal Server Error",
+                    Some("/unavailable") => "503 Service Unavailable",
+                    Some("/hang") => {
+                        // Far longer than the check's timeout_ms.
+                        thread::sleep(Duration::from_secs(5));
+                        return;
+                    }
+                    _ => "418 I'm a teapot",
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi"
+                );
+            });
+        }
+    });
+    (port, log)
+}
+
+#[test]
+fn check_http_up_below_500_down_otherwise_and_honors_path() {
+    let (port, log) = fake_http_server();
+    let closed = closed_port();
+    let dir = TempDir::new("check-http");
+    let config = format!(
+        r#"{{"services":[
+          {{"name":"Ok","url":"http://127.0.0.1:{port}/app","check":"http","path":"/ok"}},
+          {{"name":"Missing","url":"http://127.0.0.1:{port}/missing","check":"http"}},
+          {{"name":"Boom","url":"http://127.0.0.1:{port}","check":"http","path":"/boom"}},
+          {{"name":"Hang","url":"http://127.0.0.1:{port}","check":"http","path":"/hang","timeout_ms":300}},
+          {{"name":"Refused","url":"http://127.0.0.1:{closed}/","check":"http"}}
+        ]}}"#
+    );
+    let dir = dir.write("services.json", &config);
+
+    let start = Instant::now();
+    let run = devusher(dir, &["--check", "services.json"]);
+    assert!(
+        start.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        start.elapsed()
+    );
+    assert_eq!(run.code, 3, "{}", run.stderr);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        format!(
+            "up    Ok       http://127.0.0.1:{port}/ok\n\
+             up    Missing  http://127.0.0.1:{port}/missing\n\
+             down  Boom     http://127.0.0.1:{port}/boom\n\
+             down  Hang     http://127.0.0.1:{port}/hang\n\
+             down  Refused  http://127.0.0.1:{closed}/\n"
+        )
+    );
+
+    let mut requests = log.lock().unwrap().clone();
+    requests.sort();
+    assert_eq!(
+        requests,
+        [
+            "GET /boom HTTP/1.1",
+            "GET /hang HTTP/1.1",
+            "GET /missing HTTP/1.1",
+            "GET /ok HTTP/1.1",
+        ]
+    );
+
+    let run = devusher(dir, &["--check", "--json", "services.json"]);
+    assert_eq!(run.code, 3, "{}", run.stderr);
+    assert_eq!(
+        json(&run.stdout),
+        json!([
+            { "name": "Ok", "status": "up", "target": format!("http://127.0.0.1:{port}/ok") },
+            { "name": "Missing", "status": "up", "target": format!("http://127.0.0.1:{port}/missing") },
+            { "name": "Boom", "status": "down", "target": format!("http://127.0.0.1:{port}/boom") },
+            { "name": "Hang", "status": "down", "target": format!("http://127.0.0.1:{port}/hang") },
+            { "name": "Refused", "status": "down", "target": format!("http://127.0.0.1:{closed}/") }
+        ])
+    );
+
+    let run = devusher(dir, &["--list", "--json", "services.json"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let list = json(&run.stdout);
+    for entry in list.as_array().unwrap() {
+        assert_eq!(entry["check"], "http", "{entry}");
+        assert_eq!(entry.as_object().unwrap().len(), 5, "no new field: {entry}");
+    }
+}
+
+#[test]
+fn check_http_503_is_down_and_exits_3() {
+    let (port, log) = fake_http_server();
+    let dir = TempDir::new("check-http-503");
+    let config = format!(
+        r#"{{"services":[{{"name":"Api","url":"http://127.0.0.1:{port}","check":"http","path":"/unavailable"}}]}}"#
+    );
+    let dir = dir.write("services.json", &config);
+
+    let run = devusher(dir, &["--check", "services.json"]);
+    assert_eq!(run.code, 3, "{}", run.stderr);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        format!("down  Api  http://127.0.0.1:{port}/unavailable\n")
+    );
+
+    let run = devusher(dir, &["--check", "--json", "services.json"]);
+    assert_eq!(run.code, 3, "{}", run.stderr);
+    assert_eq!(
+        json(&run.stdout),
+        json!([{ "name": "Api", "status": "down",
+                 "target": format!("http://127.0.0.1:{port}/unavailable") }])
+    );
+    assert_eq!(
+        *log.lock().unwrap(),
+        ["GET /unavailable HTTP/1.1", "GET /unavailable HTTP/1.1"]
+    );
+}
+
+#[test]
+fn check_http_exits_0_when_every_check_answers_below_500() {
+    let (port, _) = fake_http_server();
+    let dir = TempDir::new("check-http-up");
+    let config = format!(
+        r#"{{"services":[{{"name":"Ok","url":"http://127.0.0.1:{port}","check":"http","path":"/ok"}}]}}"#
+    );
+    let dir = dir.write("services.json", &config);
+    let run = devusher(dir, &["--check", "services.json"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, format!("up  Ok  http://127.0.0.1:{port}/ok\n"));
+}
+
+#[test]
+fn check_http_on_https_warns_once_and_checks_tcp() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let dir = TempDir::new("check-https");
+    let config = format!(
+        r#"{{"services":[{{"name":"Secure","url":"https://127.0.0.1:{port}","check":"http","path":"/health"}}]}}"#
+    );
+    let dir = dir.write("services.json", &config);
+    let warning = "devusher: warning: service \"Secure\": check \"http\" does not support \
+                   https:// yet; checking the port with tcp instead\n";
+
+    let run = devusher(dir, &["--list", "services.json"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.stderr, warning);
+    assert_eq!(
+        run.stdout,
+        format!("Secure  https://127.0.0.1:{port}  tcp  tab\n")
+    );
+
+    let run = devusher(dir, &["--check", "--json", "services.json"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.stderr, warning);
+    assert_eq!(
+        json(&run.stdout),
+        json!([{ "name": "Secure", "status": "up", "target": format!("127.0.0.1:{port}") }])
+    );
+    drop(listener);
+}
+
+#[test]
+fn new_config_errors_exit_1_with_one_line() {
+    let dir = TempDir::new("invalid-new");
+    for (service, message) in [
+        (
+            r#"{"name":"X","url":"http://localhost:1","path":"/health"}"#,
+            r#"service "X": "path" only applies to check "http""#,
+        ),
+        (
+            r#"{"name":"X","check":"docker"}"#,
+            r#"service "X": check "docker" needs a "container""#,
+        ),
+        (
+            r#"{"name":"X","check":"docker","container":"../etc"}"#,
+            r#"service "X": "container" must be a container name (a letter or digit, then letters, digits, "_", "." or "-")"#,
+        ),
+    ] {
+        dir.write("services.json", &format!(r#"{{"services":[{service}]}}"#));
+        let run = devusher(&dir.0, &["--check", "services.json"]);
+        assert_eq!(run.code, 1, "{service}");
+        assert_eq!(run.stdout, "");
+        assert_eq!(run.stderr, format!("devusher: invalid config: {message}\n"));
+    }
+}
+
+#[cfg(unix)]
+mod docker {
+    use super::*;
+    use std::os::unix::net::UnixListener;
+
+    const RUNNING: &str = r#"{"Id":"abc","State":{"Status":"running","Running":true}}"#;
+
+    fn container_json(health: &str) -> String {
+        format!(
+            r#"{{"State":{{"Status":"running","Running":true,"Health":{{"Status":"{health}"}}}}}}"#
+        )
+    }
+
+    /// A directory for a unix socket. Socket paths are short (about 100
+    /// bytes), so this is not under `CARGO_TARGET_TMPDIR`.
+    struct SocketDir(PathBuf);
+
+    impl SocketDir {
+        fn new(test: &str) -> SocketDir {
+            let path = std::env::temp_dir().join(format!("du-{}-{test}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            SocketDir(path)
+        }
+    }
+
+    impl Drop for SocketDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A fake Docker daemon answering `GET /containers/<name>/json` at
+    /// `socket`. Unknown containers get a 404; `chunky` is sent chunked.
+    fn fake_docker(socket: &Path) -> RequestLog {
+        let listener = UnixListener::bind(socket).unwrap();
+        let log = RequestLog::default();
+        let seen = Arc::clone(&log);
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let request = read_request_line(&stream);
+                seen.lock().unwrap().push(request.clone());
+                let name = request
+                    .strip_prefix("GET /containers/")
+                    .and_then(|rest| rest.strip_suffix("/json HTTP/1.1"))
+                    .unwrap_or_default();
+                let body = match name {
+                    "web" => RUNNING.to_string(),
+                    "healthy" => container_json("healthy"),
+                    "sick" => container_json("unhealthy"),
+                    "booting" => container_json("starting"),
+                    "stopped" => {
+                        r#"{"State":{"Status":"exited","Running":false,"ExitCode":0}}"#.to_string()
+                    }
+                    "chunky" => {
+                        let body = container_json("healthy");
+                        let (a, b) = body.split_at(10);
+                        let _ = write!(
+                            stream,
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                             Transfer-Encoding: chunked\r\n\r\n\
+                             {:x}\r\n{a}\r\n{:x}\r\n{b}\r\n0\r\n\r\n",
+                            a.len(),
+                            b.len()
+                        );
+                        continue;
+                    }
+                    _ => {
+                        let body = format!(r#"{{"message":"No such container: {name}"}}"#);
+                        let _ = write!(
+                            stream,
+                            "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\n\
+                             Content-Length: {}\r\n\r\n{body}",
+                            body.len()
+                        );
+                        continue;
+                    }
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        log
+    }
+
+    const DOCKER_CONFIG: &str = r#"{"services":[
+      {"name":"Web","check":"docker","container":"web"},
+      {"name":"Healthy","check":"docker","container":"healthy"},
+      {"name":"Sick","check":"docker","container":"sick"},
+      {"name":"Booting","check":"docker","container":"booting"},
+      {"name":"Stopped","check":"docker","container":"stopped"},
+      {"name":"Chunky","url":"http://127.0.0.1:1","check":"docker","container":"chunky"},
+      {"name":"Gone","check":"docker","container":"gone"}
+    ]}"#;
+
+    #[test]
+    fn check_docker_maps_the_container_state() {
+        let sockets = SocketDir::new("state");
+        let socket = sockets.0.join("d.sock");
+        let log = fake_docker(&socket);
+        let docker_host = format!("unix://{}", socket.display());
+        let dir = TempDir::new("check-docker");
+        let dir = dir.write("services.json", DOCKER_CONFIG);
+        let env = [("DOCKER_HOST", docker_host.as_str())];
+
+        let run = devusher_with_env(dir, &["--check", "services.json"], &env);
+        assert_eq!(run.code, 3, "{}", run.stderr);
+        assert_eq!(run.stderr, "");
+        assert_eq!(
+            run.stdout,
+            "\
+up    Web      docker:web
+up    Healthy  docker:healthy
+down  Sick     docker:sick
+down  Booting  docker:booting
+down  Stopped  docker:stopped
+up    Chunky   docker:chunky
+down  Gone     docker:gone
+"
+        );
+        let mut requests = log.lock().unwrap().clone();
+        requests.sort();
+        assert_eq!(
+            requests,
+            [
+                "GET /containers/booting/json HTTP/1.1",
+                "GET /containers/chunky/json HTTP/1.1",
+                "GET /containers/gone/json HTTP/1.1",
+                "GET /containers/healthy/json HTTP/1.1",
+                "GET /containers/sick/json HTTP/1.1",
+                "GET /containers/stopped/json HTTP/1.1",
+                "GET /containers/web/json HTTP/1.1",
+            ]
+        );
+
+        let run = devusher_with_env(dir, &["--check", "--json", "services.json"], &env);
+        assert_eq!(run.code, 3, "{}", run.stderr);
+        let value = json(&run.stdout);
+        assert_eq!(
+            value[0],
+            json!({ "name": "Web", "status": "up", "target": "docker:web" })
+        );
+        assert_eq!(
+            value[6],
+            json!({ "name": "Gone", "status": "down", "target": "docker:gone" })
+        );
+
+        let run = devusher(dir, &["--list", "services.json"]);
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        assert!(
+            run.stdout
+                .starts_with("Web      -                   docker  no tab\n"),
+            "{}",
+            run.stdout
+        );
+        assert!(
+            run.stdout
+                .contains("Chunky   http://127.0.0.1:1  docker  tab\n"),
+            "{}",
+            run.stdout
+        );
+    }
+
+    #[test]
+    fn check_docker_is_down_when_the_daemon_is_unreachable() {
+        let sockets = SocketDir::new("gone");
+        let missing = format!("unix://{}", sockets.0.join("missing.sock").display());
+        let dir = TempDir::new("check-docker-gone");
+        let dir = dir.write(
+            "services.json",
+            r#"{"services":[{"name":"Web","check":"docker","container":"web"}]}"#,
+        );
+        for docker_host in [missing.as_str(), "tcp://127.0.0.1:1", "unix://"] {
+            let run = devusher_with_env(
+                dir,
+                &["--check", "services.json"],
+                &[("DOCKER_HOST", docker_host)],
+            );
+            assert_eq!(run.code, 3, "{docker_host}: {}", run.stderr);
+            assert_eq!(run.stdout, "down  Web  docker:web\n", "{docker_host}");
+        }
+    }
+
+    #[test]
+    fn check_docker_exits_0_when_the_container_runs() {
+        let sockets = SocketDir::new("up");
+        let socket = sockets.0.join("d.sock");
+        fake_docker(&socket);
+        let docker_host = format!("unix://{}", socket.display());
+        let dir = TempDir::new("check-docker-up");
+        let dir = dir.write(
+            "services.json",
+            r#"{"services":[{"name":"Web","check":"docker","container":"web"}]}"#,
+        );
+        let run = devusher_with_env(
+            dir,
+            &["--check", "services.json"],
+            &[("DOCKER_HOST", docker_host.as_str())],
+        );
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        assert_eq!(run.stdout, "up  Web  docker:web\n");
+    }
 }

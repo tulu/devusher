@@ -5,14 +5,19 @@
 // objc 0.2's `sel!`/`msg_send!` expand to `cfg(feature = "cargo-clippy")`.
 #![allow(unexpected_cfgs)]
 
+use std::io;
+use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::ptr::NonNull;
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use objc::runtime::{Object, Sel};
 use tao::event_loop::EventLoopProxy;
 use tao::window::{Window, WindowBuilder};
 use wry::{WebView, WebViewBuilder};
 
+use super::Stream;
 use crate::ipc::Source;
 use crate::layout::{cocoa_frame, Bounds, Frame};
 use crate::UserEvent;
@@ -130,6 +135,14 @@ pub fn setup_after_first_webview() -> Result<(), String> {
 pub fn open_inspector(webview: &WebView) {
     prefer_docked_inspector();
     webview.open_devtools();
+}
+
+/// Connects to a unix socket (the Docker daemon, for example).
+pub fn connect_unix(path: &Path, timeout: Duration) -> io::Result<Box<dyn Stream>> {
+    let stream = UnixStream::connect(path)?;
+    stream.set_read_timeout(Some(timeout))?;
+    stream.set_write_timeout(Some(timeout))?;
+    Ok(Box::new(stream))
 }
 
 #[repr(C)]

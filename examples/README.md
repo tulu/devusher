@@ -32,11 +32,14 @@ cargo run -- --list examples/devusher.json
 ```
 
 ```text
-Page A                                                                        http://127.0.0.1:8101            tcp   tab
-Page B                                                                        http://127.0.0.1:8102            tcp   tab
+Page A                                                                        http://127.0.0.1:8101            tcp     tab
+Page B                                                                        http://127.0.0.1:8102            tcp     tab
 …
-TCP only                                                                      tcp 8107                         tcp   no tab
-example.com                                                                   https://example.com              none  tab
+TCP only                                                                      tcp 8107                         tcp     no tab
+Healthy page                                                                  http://127.0.0.1:8101            http    tab
+Unhealthy API                                                                 http://127.0.0.1:8113            http    tab
+Docker demo                                                                   http://127.0.0.1:8180            docker  tab
+example.com                                                                   https://example.com              none    tab
 ```
 
 `--check` connects to every service once. With the demo servers running (terminal 1), wait about
@@ -54,18 +57,24 @@ up       Flaky                                                                  
 down     Never started                                                                 127.0.0.1:8106
 …
 up       TCP only                                                                      localhost:8107
+up       Healthy page                                                                  http://127.0.0.1:8101/health
+down     Unhealthy API                                                                 http://127.0.0.1:8113/health
+down     Docker demo                                                                   docker:devusher-demo
 unknown  example.com                                                                   -
 ```
 
-The exit code is 3 even then, because Never started is down on purpose (Flaky and, during its
-first 15 s, Slow start can be down too). `example.com` is `unknown` because of its
-`"check": "none"`, and `unknown` never makes `--check` fail. With the demo servers off, every
-checked service is `down`:
+The exit code is 3 even then, because Never started, Unhealthy API and (without its container)
+Docker demo are down on purpose (Flaky and, during its first 15 s, Slow start can be down too).
+`example.com` is `unknown` because of its `"check": "none"`, and `unknown` never makes `--check`
+fail. With the demo servers off, every checked service is `down`:
 
 ```text
 down     Page A                                                                        127.0.0.1:8101
 …
 down     TCP only                                                                      localhost:8107
+down     Healthy page                                                                  http://127.0.0.1:8101/health
+down     Unhealthy API                                                                 http://127.0.0.1:8113/health
+down     Docker demo                                                                   docker:devusher-demo
 unknown  example.com                                                                   -
 ```
 
@@ -75,13 +84,13 @@ Add `--json` to either command for machine-readable output (the fields are docum
 ## The example config
 
 The example [`devusher.json`](devusher.json) lists every demo service, plus
-`https://example.com` with `"check": "none"` (grey dot) and a service with a very long name. It
-has more than nine tabs, so the `Cmd+1..9` hints stop at the ninth, and it uses two `group`
-values (accepted but not shown yet).
+`https://example.com` with `"check": "none"` (grey dot), a service with a very long name and three
+services that show the `http` and `docker` checks. It has more than nine tabs, so the `Cmd+1..9`
+hints stop at the ninth, and it uses three `group` values (accepted but not shown yet).
 
 | Port | Service | What it is for |
 |---|---|---|
-| 8101 | Page A | Plain page with a text input and 3000 px of scroll: tab state survives switching |
+| 8101 | Page A | Plain page with a text input and 3000 px of scroll: tab state survives switching. `/health` answers 200 `ok` (for Healthy page) |
 | 8102 | Page B | Same with a different title |
 | 8103 | SPA | Changes its route with `history.pushState`: the address field and back/forward follow |
 | 8104 | Slow start | Starts listening about 15 s after the script: red dot and the "not loaded" page at first, then the tab fills itself when the dot turns green |
@@ -93,6 +102,26 @@ values (accepted but not shown yet).
 | 8110 | Frame-hostile | `X-Frame-Options: DENY` and a restrictive CSP: still loads, shortcuts still work |
 | 8111 | Cookies | Persistent and session cookies plus a visit counter: what survives quit and reopen |
 | 8112 | External links | `target=_blank` links do nothing (devusher opens no new windows) and must not crash; the off-origin link opens in the same tab |
+| 8101 | Healthy page | `check: "http"` on `/health`, which Page A answers with 200 `ok`: green dot, and the tab shows Page A |
+| 8113 | Unhealthy API | `check: "http"` on `/health`, which answers 503 while `/` is a normal page: the dot is red, but the server answers, so the tab loads its page normally |
+| 8180 | Docker demo | `check: "docker"` on the container `devusher-demo`, with `url` `http://127.0.0.1:8180`: red dot and the "not loaded" page unless that container is running and publishes port 8180 |
+
+### Trying the Docker check
+
+Docker demo asks the Docker daemon about a container named `devusher-demo`, and its tab opens
+`http://127.0.0.1:8180`. It is red, with the "not loaded" page in its tab, until you start the
+container, then the dot turns green within a few seconds and the tab shows the nginx welcome page:
+
+```sh
+docker run -d --name devusher-demo -p 8180:80 nginx   # dot green, tab shows the nginx welcome page
+docker rm -f devusher-demo                            # dot red, tab shows the "not loaded" page
+```
+
+The port must be published with `-p 8180:80`. Without it the container runs and the dot turns
+green, but nothing answers on 8180, so there is nothing for the tab to open.
+
+devusher only reads the container's state; it never starts or stops containers. Without Docker
+(or with the daemon stopped) the dot simply stays red.
 
 HTTPS with a [mkcert](https://github.com/FiloSottile/mkcert) certificate is a manual step and is
 not scripted: serve any local page over HTTPS with a mkcert certificate and add its `https://` URL

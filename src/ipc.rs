@@ -29,7 +29,7 @@
 use serde::Serialize;
 
 use crate::config::Service;
-use crate::health::{Status, Target};
+use crate::health::{Check, Status};
 
 /// Longest accepted message, in bytes. Anything longer is ignored.
 pub const MAX_MESSAGE_BYTES: usize = 64;
@@ -225,9 +225,13 @@ struct PlaceholderData<'a> {
 }
 
 /// Why a tab has nothing to show, for the placeholder page.
-pub fn placeholder_reason(health: Option<&Target>) -> String {
+pub fn placeholder_reason(health: Option<&Check>) -> String {
     match health {
-        Some(target) => format!("Nothing is listening on {target}"),
+        Some(Check::Tcp(target)) => format!("Nothing is listening on {target}"),
+        Some(Check::Http { target, .. }) => format!("Nothing is answering on {target}"),
+        Some(Check::Docker { container }) => {
+            format!("Docker container {container} is not running")
+        }
         None => "The service is not answering".to_string(),
     }
 }

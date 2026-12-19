@@ -29,19 +29,28 @@ Running the three commands from "Build and test" locally before pushing avoids r
 
 ## Code layout
 
-- `src/platform/` is the only place with `#[cfg(target_os = ...)]`; `macos.rs` and `generic.rs`
-  export the same items (the contract is documented in `platform/mod.rs`).
+- `src/platform/` is the only place in production code with `#[cfg(target_os = ...)]` or
+  `#[cfg(unix)]`; `macos.rs` and `generic.rs` export the same items (the contract is documented in
+  `platform/mod.rs`), including `connect_unix` for the Docker socket.
 - `layout.rs` is pure geometry, `app.rs` holds the window, tabs and health handling, `config.rs`,
-  `health.rs` and `ipc.rs` are GUI-free.
+  `health.rs`, `http.rs` and `ipc.rs` are GUI-free. `http.rs` is the tiny HTTP/1.1 client used by
+  the `http` and `docker` checks (no TLS, no redirects, no dependencies).
 - `cli.rs` parses the command line and `report.rs` formats the `--list` / `--check` output; both
-  are pure. `main.rs` handles `--help`, `--version`, `--list` and `--check` before any tao, wry or
-  `platform::*` call, so these modes never open a window.
+  are pure. `main.rs` handles `--help`, `--version`, `--list` and `--check` before any tao or wry
+  call and before any `platform::*` call other than `connect_unix`, so these modes never open a
+  window.
 - Unit tests live in `tests.rs` submodules (`src/config/tests.rs`, `src/ipc/tests.rs`,
-  `src/health/tests.rs`, `src/cli/tests.rs`, `src/report/tests.rs`) next to the code they test.
+  `src/health/tests.rs`, `src/http/tests.rs`, `src/cli/tests.rs`, `src/report/tests.rs`) next to
+  the code they test. `src/http/tests.rs` feeds raw response bytes to the client through an
+  in-memory stream.
 - `tests/cli.rs` runs the real binary in its headless modes (`--help`, `--version`, `--list`,
   `--check`, config and usage errors). They need no display, open no window and only connect to
   local listeners the tests start, so they run anywhere `cargo test` runs, CI included. Keep it
   that way: a new integration test must not start the window.
+- The `http` check tests start a fake HTTP server on a `TcpListener` (200, 404, 500, a request
+  that never gets an answer, and a log of the request lines to check `path`). The `docker` check
+  tests start a fake Docker daemon on a unix socket in a temporary directory and pass it to the
+  binary with `DOCKER_HOST=unix://...`; they never talk to a real Docker, and are `#[cfg(unix)]`.
 - IPC messages are a strict grammar (`src/ipc.rs`) and tabs may only send `nav`.
 - The toolbar URL depends on `keys.js` sending `nav`: a tab only counts as loaded, and its address
   is only read, after that script reports an http(s) page.
@@ -70,6 +79,7 @@ Run the demo (see [examples/README.md](examples/README.md)) and check:
 - [ ] switching between a loaded tab and Never started shows the right URL field state for each one (normal real address vs. muted configured URL)
 - [ ] start devusher **before** the demo servers and open the Slow start and Flaky tabs: each fills itself as soon as its dot turns green, without pressing reload
 - [ ] dots go green within ~3 s of a demo service coming up and red within ~5 s of it going down (two failed checks in a row are needed; watch Flaky and Slow start); a service with `check: "none"` stays grey
+- [ ] Healthy page is green; Unhealthy API is red but its tab loads its page normally (never the "not loaded" page); Docker demo is red with the "not loaded" page in its tab, turns green within ~3 s of `docker run -d --name devusher-demo -p 8180:80 nginx` and its tab then shows the nginx welcome page, and it is red again (tab back on the "not loaded" page) after `docker rm -f devusher-demo`
 - [ ] stop a demo server while its tab shows a real page (Ctrl+C in terminal 1 while Page A is open, or just watch Flaky): after about 4 s the tab turns into the "not loaded" page and the URL field shows the configured URL muted; start it again and the tab loads by itself. The page's state (scroll position, typed text) is lost
 - [ ] copy/paste and `Cmd+Q` work
 - [ ] an HTTPS service using a `mkcert` certificate loads
