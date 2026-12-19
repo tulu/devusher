@@ -30,6 +30,7 @@ breaking changes).
   without a group go under "Ungrouped". `Cmd+1..9` follow the sidebar order. `--list` shows the
   group (a `group` field in `--list --json`).
 - The sidebar scrolls when the list is taller than the window.
+- `--verbose` / `-v` logs health transitions and ignored messages to stderr.
 - App icon.
 - CI on GitHub Actions.
 

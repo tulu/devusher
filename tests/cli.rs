@@ -132,6 +132,7 @@ fn help_exits_0_and_lists_the_options() {
         "--list",
         "--check",
         "--json",
+        "-v, --verbose",
         "--help",
         "--version",
         "Exit codes:",
@@ -417,6 +418,112 @@ fn usage_errors_exit_1_with_a_hint() {
             "{args:?}"
         );
     }
+}
+
+#[test]
+fn list_with_verbose_prints_exactly_the_same() {
+    let dir = TempDir::new("list-verbose");
+    let dir = dir.write("services.json", GROUPED_CONFIG);
+    for mode in [&["--list"][..], &["--list", "--json"]] {
+        let plain = devusher(dir, &[mode, &["services.json"]].concat());
+        assert_eq!(plain.code, 0, "{}", plain.stderr);
+        assert_eq!(plain.stderr, "");
+        for args in [
+            [mode, &["--verbose", "services.json"]].concat(),
+            [&["-v"], mode, &["services.json"]].concat(),
+            [mode, &["services.json", "-v"]].concat(),
+        ] {
+            let run = devusher(dir, &args);
+            assert_eq!(run.code, 0, "{args:?}");
+            assert_eq!(run.stdout, plain.stdout, "{args:?}");
+            assert_eq!(run.stderr, "", "{args:?}");
+        }
+    }
+}
+
+#[test]
+fn check_with_verbose_prints_exactly_the_same() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let up = listener.local_addr().unwrap().port();
+    let down = closed_port();
+    let dir = TempDir::new("check-verbose");
+    let dir = dir.write("services.json", &mixed_config(up, down));
+    for mode in [&["--check"][..], &["--check", "--json"]] {
+        let plain = devusher(dir, &[mode, &["services.json"]].concat());
+        assert_eq!(plain.code, 3, "{}", plain.stderr);
+        assert_eq!(plain.stderr, "");
+        for args in [
+            [mode, &["--verbose", "services.json"]].concat(),
+            [&["-v"], mode, &["services.json"]].concat(),
+        ] {
+            let run = devusher(dir, &args);
+            assert_eq!(run.code, 3, "{args:?}");
+            assert_eq!(run.stdout, plain.stdout, "{args:?}");
+            assert_eq!(run.stderr, "", "{args:?}");
+        }
+    }
+    drop(listener);
+}
+
+#[test]
+fn verbose_keeps_the_config_warnings_and_adds_nothing() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let dir = TempDir::new("verbose-warning");
+    let config = format!(
+        r#"{{"services":[{{"name":"Secure","url":"https://127.0.0.1:{port}","check":"http"}}]}}"#
+    );
+    let dir = dir.write("services.json", &config);
+    for mode in ["--list", "--check"] {
+        let plain = devusher(dir, &[mode, "services.json"]);
+        let run = devusher(dir, &[mode, "-v", "services.json"]);
+        assert_eq!(run.code, plain.code, "{mode}");
+        assert_eq!(run.stdout, plain.stdout, "{mode}");
+        assert_eq!(run.stderr, plain.stderr, "{mode}");
+        assert_eq!(run.stderr.lines().count(), 1, "{mode}: {}", run.stderr);
+    }
+    drop(listener);
+}
+
+#[test]
+fn verbose_with_a_usage_error_exits_1() {
+    let dir = TempDir::new("verbose-usage");
+    for (args, message) in [
+        (&["--verbose=x"][..], "unknown option '--verbose=x'"),
+        (&["--list", "-v=1"], "unknown option '-v=1'"),
+        (&["-v", "--nope"], "unknown option '--nope'"),
+        (
+            &["--verbose", "--list", "--check"],
+            "--list and --check cannot be used together",
+        ),
+        (&["-v", "--json"], "--json needs --list or --check"),
+        (
+            &["--check", "-v", "--config"],
+            "option '--config' needs a value",
+        ),
+    ] {
+        let run = devusher(&dir.0, args);
+        assert_eq!(run.code, 1, "{args:?}");
+        assert_eq!(run.stdout, "", "{args:?}");
+        assert_eq!(
+            run.stderr,
+            format!("devusher: {message}. Try: devusher --help\n"),
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn verbose_window_with_an_invalid_config_exits_1_before_logging() {
+    let dir = TempDir::new("verbose-invalid");
+    let dir = dir.write("services.json", r#"{"services":[{"name":"A","tcp":0}]}"#);
+    let run = devusher(dir, &["--verbose", "services.json"]);
+    assert_eq!(run.code, 1);
+    assert_eq!(run.stdout, "");
+    assert_eq!(
+        run.stderr,
+        "devusher: invalid config: service \"A\": \"tcp\" must be a port between 1 and 65535\n"
+    );
 }
 
 #[test]

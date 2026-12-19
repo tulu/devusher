@@ -11,10 +11,11 @@ use crate::config::Service;
 use crate::health::{Check, Report, Status};
 use crate::ipc::{
     decide, decode_url_payload, is_http_url, render_placeholder_html, render_sidebar_html,
-    set_active_script, set_status_script, set_url_script, tab_services, Action, Source,
+    set_active_script, set_status_script, set_url_script, tab_services, Action, Ignored, Source,
     MAX_MESSAGE_BYTES,
 };
 use crate::layout::{layout, Layout};
+use crate::log::{health_transition, ignored_message, reach_transition, sender, Logger};
 use crate::platform::{open_inspector, Pane};
 use crate::UserEvent;
 
@@ -68,6 +69,7 @@ pub struct App {
     /// Whether `shown_url` is the page's real address (normal style) or the
     /// configured one of a tab that has not loaded (muted).
     shown_loaded: bool,
+    log: Logger,
 }
 
 impl App {
@@ -75,9 +77,11 @@ impl App {
         window: Window,
         proxy: EventLoopProxy<UserEvent>,
         services: Vec<Service>,
+        log: Logger,
     ) -> Result<App, String> {
         let layout = window_layout(&window);
         let ipc_proxy = proxy.clone();
+        let from = sender(Source::Sidebar, &services);
         let sidebar_html = render_sidebar_html(SIDEBAR_HTML, &services);
         let sidebar = Pane::build(&window, layout.sidebar, true, |builder| {
             builder
@@ -85,19 +89,20 @@ impl App {
                 .with_devtools(cfg!(debug_assertions))
                 .with_initialization_script(KEYS_JS)
                 .with_ipc_handler(move |request| {
-                    forward_ipc(&ipc_proxy, Source::Sidebar, request.body());
+                    forward_ipc(&ipc_proxy, Source::Sidebar, request.body(), log, &from);
                 })
         })
         .map_err(|err| format!("cannot create the sidebar webview: {err}"))?;
 
         let ipc_proxy = proxy.clone();
+        let from = sender(Source::Toolbar, &services);
         let toolbar = Pane::build(&window, layout.toolbar, true, |builder| {
             builder
                 .with_html(TOOLBAR_HTML)
                 .with_devtools(cfg!(debug_assertions))
                 .with_initialization_script(KEYS_JS)
                 .with_ipc_handler(move |request| {
-                    forward_ipc(&ipc_proxy, Source::Toolbar, request.body());
+                    forward_ipc(&ipc_proxy, Source::Toolbar, request.body(), log, &from);
                 })
         })
         .map_err(|err| format!("cannot create the toolbar webview: {err}"))?;
@@ -120,6 +125,7 @@ impl App {
             toolbar_ready: false,
             shown_url: String::new(),
             shown_loaded: false,
+            log,
         })
     }
 
@@ -242,6 +248,7 @@ impl App {
         if dots.len() != self.services.len() || reach.len() != self.services.len() {
             return;
         }
+        self.log_transitions(&dots, &reach);
         for (index, (&previous, &new)) in self.reach.iter().zip(&reach).enumerate() {
             let Some(Some(tab)) = self.tabs.get_mut(index) else {
                 continue;
@@ -264,6 +271,23 @@ impl App {
         self.refresh_url();
     }
 
+    /// `--verbose`: one line per changed dot, and one per changed
+    /// reachability of a service that has a tab (nothing else uses it).
+    fn log_transitions(&self, dots: &[Status], reach: &[Status]) {
+        for (index, service) in self.services.iter().enumerate() {
+            if let Some(line) = health_transition(&service.name, self.statuses[index], dots[index])
+            {
+                self.log.log(line);
+            }
+            if !service.has_tab() {
+                continue;
+            }
+            if let Some(line) = reach_transition(&service.name, self.reach[index], reach[index]) {
+                self.log.log(line);
+            }
+        }
+    }
+
     fn send_status(&self) {
         let _ = self
             .sidebar
@@ -279,8 +303,20 @@ impl App {
     }
 
     pub fn handle_ipc(&mut self, source: Source, text: &str) {
-        let Some(action) = decide(text, source, self.active, &self.tab_services) else {
-            return;
+        let decision = decide(
+            text,
+            source,
+            self.active,
+            &self.tab_services,
+            self.services.len(),
+        );
+        let action = match decision {
+            Ok(action) => action,
+            Err(ignored) => {
+                let from = sender(source, &self.services);
+                self.log.log(ignored_message(text, &from, ignored));
+                return;
+            }
         };
         match action {
             Action::SendState => match source {
@@ -411,6 +447,8 @@ impl App {
         let placeholder = (self.reach[index] == Status::Down).then(|| self.placeholder_html(index));
         let content = window_layout(&self.window).content;
         let ipc_proxy = self.proxy.clone();
+        let log = self.log;
+        let from = sender(Source::Tab(index), &self.services);
         let built = Pane::build(&self.window, content, false, |builder| {
             let builder = match placeholder {
                 Some(html) => builder.with_html(html),
@@ -420,7 +458,7 @@ impl App {
                 .with_devtools(true)
                 .with_initialization_script(KEYS_JS)
                 .with_ipc_handler(move |request| {
-                    forward_ipc(&ipc_proxy, Source::Tab(index), request.body());
+                    forward_ipc(&ipc_proxy, Source::Tab(index), request.body(), log, &from);
                 })
         });
         match built {
@@ -445,10 +483,19 @@ impl App {
 }
 
 /// Hands a raw message to the main thread. Oversized messages are dropped here
-/// so a page cannot flood the event loop with big strings.
-fn forward_ipc(proxy: &EventLoopProxy<UserEvent>, source: Source, body: &str) {
+/// (and logged with `--verbose`) so a page cannot flood the event loop with
+/// big strings.
+fn forward_ipc(
+    proxy: &EventLoopProxy<UserEvent>,
+    source: Source,
+    body: &str,
+    log: Logger,
+    from: &str,
+) {
     if body.len() <= MAX_MESSAGE_BYTES {
         let _ = proxy.send_event(UserEvent::Ipc(source, body.to_string()));
+    } else {
+        log.log(ignored_message(body, from, Ignored::TooLong));
     }
 }
 

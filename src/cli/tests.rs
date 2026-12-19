@@ -9,6 +9,16 @@ fn run(config: Option<&str>, mode: Mode, json: bool) -> Result<Command, CliError
         config: config.map(PathBuf::from),
         mode,
         json,
+        verbose: false,
+    }))
+}
+
+fn verbose_run(config: Option<&str>, mode: Mode, json: bool) -> Result<Command, CliError> {
+    Ok(Command::Run(Options {
+        config: config.map(PathBuf::from),
+        mode,
+        json,
+        verbose: true,
     }))
 }
 
@@ -173,6 +183,79 @@ fn repeated_flags_are_accepted() {
     );
 }
 
+#[test]
+fn verbose_alone_opens_the_window() {
+    assert_eq!(args(&["-v"]), verbose_run(None, Mode::Window, false));
+    assert_eq!(args(&["--verbose"]), verbose_run(None, Mode::Window, false));
+}
+
+#[test]
+fn verbose_with_a_path_before_or_after_it() {
+    let expected = verbose_run(Some("a.json"), Mode::Window, false);
+    assert_eq!(args(&["--verbose", "a.json"]), expected);
+    assert_eq!(args(&["a.json", "--verbose"]), expected);
+    assert_eq!(args(&["a.json", "-v"]), expected);
+    assert_eq!(args(&["-v", "--config", "a.json"]), expected);
+    assert_eq!(args(&["--config=a.json", "-v"]), expected);
+}
+
+#[test]
+fn verbose_is_accepted_with_list_and_check() {
+    assert_eq!(
+        args(&["--list", "--verbose"]),
+        verbose_run(None, Mode::List, false)
+    );
+    assert_eq!(
+        args(&["-v", "--list", "--json", "a.json"]),
+        verbose_run(Some("a.json"), Mode::List, true)
+    );
+    assert_eq!(
+        args(&["--check", "-v"]),
+        verbose_run(None, Mode::Check, false)
+    );
+    assert_eq!(
+        args(&["a.json", "--json", "--check", "--verbose"]),
+        verbose_run(Some("a.json"), Mode::Check, true)
+    );
+    assert_eq!(
+        args(&["--verbose", "--verbose", "-v", "--list"]),
+        verbose_run(None, Mode::List, false)
+    );
+}
+
+#[test]
+fn verbose_takes_no_value() {
+    for option in ["--verbose=x", "--verbose=", "--verbose=true", "-v=1", "-vv"] {
+        assert_eq!(
+            args(&[option]),
+            Err(CliError::UnknownOption(option.to_string())),
+            "{option}"
+        );
+    }
+    // The next argument is a path, not a value.
+    assert_eq!(
+        args(&["--verbose", "x"]),
+        verbose_run(Some("x"), Mode::Window, false)
+    );
+}
+
+#[test]
+fn verbose_does_not_hide_usage_errors() {
+    assert_eq!(
+        args(&["-v", "--list", "--check"]),
+        Err(CliError::ListAndCheck)
+    );
+    assert_eq!(
+        args(&["--verbose", "--json"]),
+        Err(CliError::JsonWithoutMode)
+    );
+    assert_eq!(
+        args(&["-v", "--nope"]),
+        Err(CliError::UnknownOption("--nope".to_string()))
+    );
+    assert_eq!(args(&["-v", "--help"]), Ok(Command::Help));
+}
+
 #[cfg(unix)]
 #[test]
 fn non_utf8_paths_are_kept_as_is() {
@@ -184,6 +267,7 @@ fn non_utf8_paths_are_kept_as_is() {
             config: Some(PathBuf::from(path)),
             mode: Mode::Window,
             json: false,
+            verbose: false,
         }))
     );
     let option = OsString::from_vec(b"--\xff".to_vec());
@@ -231,6 +315,7 @@ fn help_lists_every_option_and_exit_code() {
         "--list",
         "--check",
         "--json",
+        "-v, --verbose",
         "-h, --help",
         "-V, --version",
         "0  ok",

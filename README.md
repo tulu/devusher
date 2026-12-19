@@ -179,6 +179,7 @@ devusher [options] [path]
 | `--list` | Print the configured services and exit. No network. |
 | `--check` | Check every service once (tcp, http or docker), print the results and exit. |
 | `--json` | With `--list` or `--check`: print JSON instead of text. |
+| `-v`, `--verbose` | Window: log health changes and ignored messages to stderr (see [Verbose](#verbose)). Accepted with `--list` and `--check`, where it changes nothing. |
 | `-h`, `--help` | Print the help and exit. |
 | `-V`, `--version` | Print the version and exit. |
 
@@ -226,6 +227,32 @@ down     RabbitMQ  localhost:5672
 down     Worker    docker:worker
 unknown  Console   -
 ```
+
+### Verbose
+
+`--verbose` (or `-v`) makes the window print diagnostic lines to **stderr only**, one per event,
+prefixed with `devusher: ` (no timestamps, no colors): the config it loaded, every change of a
+sidebar dot (after the debounce, not every poll), every change of a tab's reachability (which
+decides between the "not loaded" page and the real one) and every ignored IPC message with the
+reason. The message is cut to 80 characters and control characters are escaped, because a web page
+can send anything. stdout is never touched, so `--list`, `--check` and their `--json` output are
+the same with or without it. For the config above:
+
+```text
+$ devusher --verbose
+devusher: loaded ./devusher.json: 5 services, 2 groups
+devusher: Web: unknown -> up
+devusher: Web: tab unknown -> reachable
+devusher: API: unknown -> up
+devusher: API: tab unknown -> reachable
+devusher: RabbitMQ: unknown -> down
+devusher: Worker: unknown -> down
+devusher: API: up -> down
+devusher: ignored "reload" from tab "Web": a tab may only send nav
+```
+
+Here `/health` of the API started answering 500: its dot turned red but its tab stays reachable.
+Without `--verbose` nothing of this is printed.
 
 ### Exit codes
 

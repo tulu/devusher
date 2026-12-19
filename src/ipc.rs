@@ -83,6 +83,46 @@ pub enum Action {
     PageLoaded(usize),
 }
 
+/// Why a message was ignored. Only used for `--verbose`: every variant has
+/// the same effect (nothing happens).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ignored {
+    /// Longer than `MAX_MESSAGE_BYTES`.
+    TooLong,
+    /// Not in the grammar.
+    Malformed,
+    /// A tab sent something other than `nav`.
+    TabNotNav,
+    /// A valid message from a sender that may not send it: `ready` from the
+    /// menu, `select:<i>` from the toolbar or the menu, `nav` from anything
+    /// but a tab.
+    WrongSender,
+    /// `select:<i>` past the last service of the config.
+    SelectOutOfRange,
+    /// `select:<i>` of a service without a `url`.
+    SelectWithoutTab,
+    /// `tab:<k>` with fewer than `k` services that have a tab.
+    TabOutOfRange,
+    /// `reload`, `devtools`, `back` or `forward` with no active tab.
+    NoActiveTab,
+}
+
+impl Ignored {
+    /// The reason, as logged by `--verbose`.
+    pub fn reason(self) -> &'static str {
+        match self {
+            Ignored::TooLong => "malformed: longer than 64 bytes",
+            Ignored::Malformed => "malformed: not a known message",
+            Ignored::TabNotNav => "a tab may only send nav",
+            Ignored::WrongSender => "not accepted from this sender",
+            Ignored::SelectOutOfRange => "select: no service at that index",
+            Ignored::SelectWithoutTab => "select: that service has no tab",
+            Ignored::TabOutOfRange => "tab: no tab at that position",
+            Ignored::NoActiveTab => "no active tab",
+        }
+    }
+}
+
 /// Parses the message grammar. Returns `None` for anything not listed in the module docs.
 pub fn parse_message(text: &str) -> Option<Message> {
     if text.len() > MAX_MESSAGE_BYTES {
@@ -152,33 +192,51 @@ pub fn tab_names(services: &[Service]) -> Vec<&str> {
 /// - `select:<i>` needs `<i>` to be a service that has a tab.
 /// - `tab:<k>` needs a k-th tab to exist.
 /// - `reload`, `devtools`, `back` and `forward` need an active tab.
+///
+/// `service_count` (the number of services in the config) only tells the two
+/// `select:<i>` reasons apart; it never changes whether a message is accepted.
 pub fn decide(
     text: &str,
     source: Source,
     active: Option<usize>,
     tab_services: &[usize],
-) -> Option<Action> {
-    let message = parse_message(text)?;
+    service_count: usize,
+) -> Result<Action, Ignored> {
+    if text.len() > MAX_MESSAGE_BYTES {
+        return Err(Ignored::TooLong);
+    }
+    let message = parse_message(text).ok_or(Ignored::Malformed)?;
 
     if let Source::Tab(index) = source {
-        return (message == Message::Nav).then_some(Action::PageLoaded(index));
+        return match message {
+            Message::Nav => Ok(Action::PageLoaded(index)),
+            _ => Err(Ignored::TabNotNav),
+        };
     }
 
+    let on_active = |action| active.map(|_| action).ok_or(Ignored::NoActiveTab);
     match message {
         Message::Ready if matches!(source, Source::Sidebar | Source::Toolbar) => {
-            Some(Action::SendState)
+            Ok(Action::SendState)
         }
-        Message::Select(index) if source == Source::Sidebar => tab_services
-            .contains(&index)
-            .then_some(Action::SelectService(index)),
+        Message::Select(index) if source == Source::Sidebar => {
+            if tab_services.contains(&index) {
+                Ok(Action::SelectService(index))
+            } else if index >= service_count {
+                Err(Ignored::SelectOutOfRange)
+            } else {
+                Err(Ignored::SelectWithoutTab)
+            }
+        }
         Message::Tab(k) => tab_services
             .get(usize::from(k) - 1)
-            .map(|&index| Action::SelectService(index)),
-        Message::Reload => active.map(|_| Action::ReloadActive),
-        Message::DevTools => active.map(|_| Action::DevToolsActive),
-        Message::Back => active.map(|_| Action::BackActive),
-        Message::Forward => active.map(|_| Action::ForwardActive),
-        Message::Ready | Message::Select(_) | Message::Nav => None,
+            .map(|&index| Action::SelectService(index))
+            .ok_or(Ignored::TabOutOfRange),
+        Message::Reload => on_active(Action::ReloadActive),
+        Message::DevTools => on_active(Action::DevToolsActive),
+        Message::Back => on_active(Action::BackActive),
+        Message::Forward => on_active(Action::ForwardActive),
+        Message::Ready | Message::Select(_) | Message::Nav => Err(Ignored::WrongSender),
     }
 }
 
