@@ -228,7 +228,7 @@ and `devusher --check --json` prints (exit code 3, because RabbitMQ is down):
 | `status` | `"up"`, `"down"` or `"unknown"` |
 | `target` | `"host:port"` that was checked (`"[::1]:port"` for IPv6), or `null` when not checked |
 
-These field names are stable: they will not be renamed without a new major version.
+These field names are stable: they will not be renamed without a new major version (before 1.0, without a new minor version).
 
 For example, in a script or a CI step that needs every service up before running end-to-end tests
 (it also works under `set -e`, as in GitHub Actions):

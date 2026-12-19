@@ -84,6 +84,12 @@ Run the demo (see [examples/README.md](examples/README.md)) and check:
 - The docked inspector relies on a private WebKit preference (the "inspector starts attached" and
   "attachment side" user defaults), which WebKit may change.
 
+## Changelog
+
+Every pull request with a change visible to users adds one line under `## [Unreleased]` in
+[CHANGELOG.md](CHANGELOG.md), in the right group (Added, Changed, Fixed or Removed). Internal-only
+changes do not need one.
+
 ## License
 
 devusher is released under the MIT license, see [LICENSE](LICENSE). By contributing you agree
