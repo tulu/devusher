@@ -4,6 +4,7 @@
 mod app;
 mod cli;
 mod config;
+mod groups;
 mod health;
 mod http;
 mod ipc;
@@ -28,7 +29,7 @@ use crate::config::{load_error_message, Config, DEFAULT_CONFIG_PATH};
 use crate::health::{
     check_all, spawn_health_thread, Report, Status, CHECK_ONCE_TIMEOUT, POLL_INTERVAL,
 };
-use crate::ipc::{tab_services, Source};
+use crate::ipc::{tab_names, Source};
 use crate::report::CheckResult;
 
 /// Exit code for a missing or invalid config, or a usage mistake. User
@@ -166,11 +167,7 @@ fn run(config: Config) -> Result<Infallible, String> {
 
     // Installed after the window exists. Without a menu bar, copy/paste and
     // Cmd+Q do nothing in WKWebView.
-    let tab_names: Vec<&str> = tab_services(&config.services)
-        .into_iter()
-        .map(|index| config.services[index].name.as_str())
-        .collect();
-    if let Err(err) = platform::install_menu(&tab_names, proxy.clone()) {
+    if let Err(err) = platform::install_menu(&tab_names(&config.services), proxy.clone()) {
         eprintln!("devusher: cannot install the menu bar: {err}");
     }
 

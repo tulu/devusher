@@ -33,13 +33,15 @@ Running the three commands from "Build and test" locally before pushing avoids r
   `#[cfg(unix)]`; `macos.rs` and `generic.rs` export the same items (the contract is documented in
   `platform/mod.rs`), including `connect_unix` for the Docker socket.
 - `layout.rs` is pure geometry, `app.rs` holds the window, tabs and health handling, `config.rs`,
-  `health.rs`, `http.rs` and `ipc.rs` are GUI-free. `http.rs` is the tiny HTTP/1.1 client used by
+  `groups.rs`, `health.rs`, `http.rs` and `ipc.rs` are GUI-free. `groups.rs` turns `group` into
+  the sidebar's sections; only the display order (and with it `Cmd+1..9`) comes from there,
+  everything else uses config indices. `http.rs` is the tiny HTTP/1.1 client used by
   the `http` and `docker` checks (no TLS, no redirects, no dependencies).
 - `cli.rs` parses the command line and `report.rs` formats the `--list` / `--check` output; both
   are pure. `main.rs` handles `--help`, `--version`, `--list` and `--check` before any tao or wry
   call and before any `platform::*` call other than `connect_unix`, so these modes never open a
   window.
-- Unit tests live in `tests.rs` submodules (`src/config/tests.rs`, `src/ipc/tests.rs`,
+- Unit tests live in `tests.rs` submodules (`src/config/tests.rs`, `src/groups/tests.rs`, `src/ipc/tests.rs`,
   `src/health/tests.rs`, `src/http/tests.rs`, `src/cli/tests.rs`, `src/report/tests.rs`) next to
   the code they test. `src/http/tests.rs` feeds raw response bytes to the client through an
   in-memory stream.
@@ -66,7 +68,7 @@ Run the demo (see [examples/README.md](examples/README.md)) and check:
 - [ ] switching tabs keeps each page's state (scroll position, text typed in a form)
 - [ ] after any resize (drag, maximize, restore) the sidebar stays 240 px wide and the active tab fills the rest with no visible gap or overlap; switching to a previously hidden tab afterwards also fills it correctly
 - [ ] the toolbar sits above the active tab at x = 240 and keeps that after any resize; the URL field cannot be edited
-- [ ] `Cmd+1..9`, `Cmd+R`, `Cmd+[`, `Cmd+]`, `Cmd+Alt+I` work **while a page has focus**, while the sidebar has focus, and in a tab whose service is down (Never started); the Tabs menu lists the first nine services by name
+- [ ] `Cmd+1..9`, `Cmd+R`, `Cmd+[`, `Cmd+]`, `Cmd+Alt+I` work **while a page has focus**, while the sidebar has focus, and in a tab whose service is down (Never started); the Tabs menu lists the first nine services by name, in sidebar order
 - [ ] back, forward and reload work with the buttons and with `Cmd+[` / `Cmd+]`
 - [ ] `Cmd+Alt+I` opens the inspector docked at the bottom of the active tab's area only; the sidebar and toolbar do not move. Moving it into its own window and pressing `Cmd+Alt+I` again in another tab opens that one docked at the bottom
 - [ ] resizing the window (drag, maximize, restore) with the inspector docked and with it undocked keeps the sidebar, the toolbar and the tab area (page plus docked inspector) in place with no gap or overlap
@@ -84,6 +86,13 @@ Run the demo (see [examples/README.md](examples/README.md)) and check:
 - [ ] copy/paste and `Cmd+Q` work
 - [ ] an HTTPS service using a `mkcert` certificate loads
 - [ ] in External links, clicking the `target=_blank` links does nothing and does not crash; the off-origin link opens example.com in the same tab and `Cmd+[` comes back
+- [ ] groups: the sidebar shows "demo apps", "edge cases", "checks" and "Ungrouped" (example.com) in that order, External links sits under "demo apps" although it comes after Slow start in the file, and each header shows its count; in a copy of the config with a very long group name, the header cuts it with an ellipsis and its tooltip shows the full name
+- [ ] clicking a header (or Enter / Space on a focused header, reached with Tab, or Option+Tab when macOS keyboard navigation is off) collapses and expands its group; every group starts expanded on each launch
+- [ ] `Cmd+1..9` and the hints follow the sidebar order: `Cmd+6` is External links, `Cmd+9` is Never started, and the hints stop there; the first tab at launch is Page A
+- [ ] selecting a service in a collapsed group expands it, with `Cmd+n`, from the Tabs menu, and with `Cmd+n` on the already active service after collapsing its group
+- [ ] a collapsed group shows one dot: red when any service is down (edge cases: Never started), green when every checked service is up (demo apps with the demo servers running), grey otherwise (Ungrouped: example.com has no check); the collapsed group holding the active tab gets the active accent
+- [ ] with the window made short (or a config with 30 services) the sidebar scrolls with a slim dark scrollbar, the active row stays visible after `Cmd+n` (also when its group was collapsed), collapsing or expanding a group does not scroll, and the rows do not jump sideways when the scrollbar appears or disappears
+- [ ] with a copy of `examples/devusher.json` without any `group` field the sidebar is the plain list, with no headers, in config order
 - [ ] a tab page can only send `nav`: `window.ipc.postMessage("tab:1")`, `"reload"` or `"select:999"` from a tab's DevTools console is ignored and nothing crashes
 
 ## Known limitations (macOS)

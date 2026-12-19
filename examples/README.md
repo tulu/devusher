@@ -32,15 +32,20 @@ cargo run -- --list examples/devusher.json
 ```
 
 ```text
-Page A                                                                        http://127.0.0.1:8101            tcp     tab
-Page B                                                                        http://127.0.0.1:8102            tcp     tab
+Page A                                                                        demo apps   http://127.0.0.1:8101            tcp     tab
+Page B                                                                        demo apps   http://127.0.0.1:8102            tcp     tab
 …
-TCP only                                                                      tcp 8107                         tcp     no tab
-Healthy page                                                                  http://127.0.0.1:8101            http    tab
-Unhealthy API                                                                 http://127.0.0.1:8113            http    tab
-Docker demo                                                                   http://127.0.0.1:8180            docker  tab
-example.com                                                                   https://example.com              none    tab
+Slow start                                                                    edge cases  http://127.0.0.1:8104            tcp     tab
+External links                                                                demo apps   http://127.0.0.1:8112            tcp     tab
+…
+TCP only                                                                      edge cases  tcp 8107                         tcp     no tab
+Healthy page                                                                  checks      http://127.0.0.1:8101            http    tab
+Unhealthy API                                                                 checks      http://127.0.0.1:8113            http    tab
+Docker demo                                                                   checks      http://127.0.0.1:8180            docker  tab
+example.com                                                                   -           https://example.com              none    tab
 ```
+
+`--list` keeps the config order; the sidebar gathers each group.
 
 `--check` connects to every service once. With the demo servers running (terminal 1), wait about
 15 s for Slow start, then:
@@ -53,6 +58,7 @@ cargo run -- --check examples/devusher.json
 up       Page A                                                                        127.0.0.1:8101
 …
 up       Slow start                                                                    127.0.0.1:8104
+up       External links                                                                127.0.0.1:8112
 up       Flaky                                                                         127.0.0.1:8105
 down     Never started                                                                 127.0.0.1:8106
 …
@@ -86,7 +92,9 @@ Add `--json` to either command for machine-readable output (the fields are docum
 The example [`devusher.json`](devusher.json) lists every demo service, plus
 `https://example.com` with `"check": "none"` (grey dot), a service with a very long name and three
 services that show the `http` and `docker` checks. It has more than nine tabs, so the `Cmd+1..9`
-hints stop at the ninth, and it uses three `group` values (accepted but not shown yet).
+hints stop at the ninth. Its services are in three groups ("demo apps", "edge cases", "checks"),
+with example.com ungrouped. External links (demo apps) comes after Slow start (edge cases) in the
+file, yet the sidebar lists it with the other demo apps, and `Cmd+6` opens it.
 
 | Port | Service | What it is for |
 |---|---|---|

@@ -36,13 +36,15 @@ fn address(service: &Service) -> String {
     }
 }
 
-/// `--list`: one line per service with name, address, check and tab.
+/// `--list`: one line per service, in config order, with name, group (`-`
+/// without one), address, check and tab.
 pub fn list_text(services: &[Service]) -> String {
-    let rows: Vec<[String; 4]> = services
+    let rows: Vec<[String; 5]> = services
         .iter()
         .map(|service| {
             [
                 service.name.clone(),
+                service.group_name().unwrap_or("-").to_string(),
                 address(service),
                 check_kind(service).to_string(),
                 if service.has_tab() { "tab" } else { "no tab" }.to_string(),
@@ -55,6 +57,7 @@ pub fn list_text(services: &[Service]) -> String {
 #[derive(Serialize)]
 struct ListEntry<'a> {
     name: &'a str,
+    group: Option<&'a str>,
     url: Option<&'a str>,
     tcp: Option<u16>,
     check: &'static str,
@@ -67,6 +70,7 @@ pub fn list_json(services: &[Service]) -> String {
         .iter()
         .map(|service| ListEntry {
             name: &service.name,
+            group: service.group_name(),
             url: service.url.as_deref(),
             tcp: service.tcp,
             check: check_kind(service),

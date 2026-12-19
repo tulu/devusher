@@ -426,9 +426,9 @@ fn prefer_docked_inspector() {
 }
 
 /// Menu bar: app and Edit items, plus View (reload, history, inspector) and
-/// Tabs (the first nine services with a tab, labelled `tab_names`). Installed
-/// after the window exists. Without a menu bar, copy/paste and Cmd+Q do
-/// nothing in WKWebView.
+/// Tabs (the first nine services with a tab in sidebar order, labelled
+/// `tab_names`). Installed after the window exists. Without a menu bar,
+/// copy/paste and Cmd+Q do nothing in WKWebView.
 ///
 /// Every shortcut belongs to this menu, including Cmd+1..9, Cmd+R, Cmd+[,
 /// Cmd+] and Cmd+Alt+I. wry's child webviews return NO from

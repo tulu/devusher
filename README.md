@@ -23,6 +23,7 @@ devusher only observes. It never starts, stops or restarts your processes.
   the tab loads by itself as soon as the service answers again.
 - Back, forward and reload buttons plus a read-only address bar.
 - Web Inspector for each tab, docked inside the tab.
+- Optional collapsible groups in the sidebar.
 - Keyboard shortcuts for switching tabs, reloading, history and the inspector.
 - Native and light: a single binary of about 1.6 MB, using the system webview. No Electron, no
   Chrome required.
@@ -81,7 +82,7 @@ If there is no devusher.json in the current directory, devusher prints a hint an
 | `path` | Only with `"check": "http"`. The path to request (starts with `/`, may have a `?query`) instead of the path of `url`. |
 | `timeout_ms` | Only with `"check": "http"`. How long the check may take, 100 to 30000. Default 2000. |
 | `container` | Required with `"check": "docker"`, not allowed otherwise. The container name (letters, digits, `_`, `.`, `-`). |
-| `group` | Accepted, not shown yet. |
+| `group` | Optional. The sidebar section the service is listed under. See [Groups](#groups). |
 
 Each service needs at least a `url` or a `tcp`, except with `"check": "docker"`, which needs
 neither (without a `url` the service has a dot but no tab). Without `check`, `tcp` is checked when
@@ -142,11 +143,25 @@ Services are checked every 2 seconds, each on its own, so a slow check never hol
 A service that was up is shown as down after two failed checks in a row, so a busy dev server does
 not flicker.
 
+### Groups
+
+Services with the same `group` are listed together in the sidebar under a header that can be
+collapsed and expanded with a click (or Enter / Space when it has focus). Groups appear in the
+order of their first service in the config, and services keep their config order inside each
+group, even when services of different groups are mixed in the file. Services without a group
+(or with an empty one) go last, under "Ungrouped". Group names are trimmed and compared exactly
+(case-sensitive). If no service has a group, the sidebar is a plain list with no headers.
+
+A collapsed header shows how many services it holds and one dot for all of them: red if any is
+down, green if every checked service is up, grey otherwise. Selecting a service in a collapsed
+group (with `Cmd+1..9`, for example) expands it. Every group starts expanded: which ones are
+collapsed is not remembered yet.
+
 ### Shortcuts
 
 | Shortcut | Action |
 |---|---|
-| `Cmd+1` … `Cmd+9` | Go to the n-th service that has a tab |
+| `Cmd+1` … `Cmd+9` | Go to the n-th service that has a tab, in sidebar order (groups first to last) |
 | `Cmd+R` | Reload the active tab |
 | `Cmd+[` / `Cmd+]` | Back / forward |
 | `Cmd+Alt+I` | Open the Web Inspector of the active tab |
@@ -170,9 +185,10 @@ devusher [options] [path]
 Without `--list` or `--check`, devusher opens its window. `--list`, `--check`, `--help` and
 `--version` never open a window and work without a display (over SSH, in CI).
 
-`--list` prints one line per service, in config order: name, address (the URL, `tcp <port>`, or
-`-` for a Docker check without either), the check that actually runs (`tcp`, `http`, `docker` or
-`none`; an `http` check on an `https://` URL shows `tcp`) and `tab` or `no tab`.
+`--list` prints one line per service, in config order (not the sidebar's group order): name,
+group (`-` without one), address (the URL, `tcp <port>`, or `-` for a Docker check without
+either), the check that actually runs (`tcp`, `http`, `docker` or `none`; an `http` check on an
+`https://` URL shows `tcp`) and `tab` or `no tab`.
 
 `--check` checks every service once, all at the same time (1 second timeout for `tcp` and
 `docker`, `timeout_ms` for `http`), and prints one line per service: `up`, `down` or `unknown`,
@@ -187,10 +203,10 @@ With this config (and something listening on port 3000, an API on 3001 whose `/h
 ```json
 {
   "services": [
-    { "name": "Web", "url": "http://localhost:3000" },
-    { "name": "API", "url": "http://localhost:3001", "check": "http", "path": "/health" },
-    { "name": "RabbitMQ", "tcp": 5672 },
-    { "name": "Worker", "check": "docker", "container": "worker" },
+    { "name": "Web", "group": "apps", "url": "http://localhost:3000" },
+    { "name": "API", "group": "apps", "url": "http://localhost:3001", "check": "http", "path": "/health" },
+    { "name": "RabbitMQ", "group": "backend", "tcp": 5672 },
+    { "name": "Worker", "group": "backend", "check": "docker", "container": "worker" },
     { "name": "Console", "url": "https://console.example.com", "check": "none" }
   ]
 }
@@ -198,11 +214,11 @@ With this config (and something listening on port 3000, an API on 3001 whose `/h
 
 ```text
 $ devusher --list
-Web       http://localhost:3000        tcp     tab
-API       http://localhost:3001        http    tab
-RabbitMQ  tcp 5672                     tcp     no tab
-Worker    -                            docker  no tab
-Console   https://console.example.com  none    tab
+Web       apps     http://localhost:3000        tcp     tab
+API       apps     http://localhost:3001        http    tab
+RabbitMQ  backend  tcp 5672                     tcp     no tab
+Worker    backend  -                            docker  no tab
+Console   -        https://console.example.com  none    tab
 $ devusher --check
 up       Web       localhost:3000
 up       API       http://localhost:3001/health
@@ -228,6 +244,7 @@ For the config above, `devusher --list --json` prints an array with one object p
 [
   {
     "name": "Web",
+    "group": "apps",
     "url": "http://localhost:3000",
     "tcp": null,
     "check": "tcp",
@@ -235,6 +252,7 @@ For the config above, `devusher --list --json` prints an array with one object p
   },
   {
     "name": "API",
+    "group": "apps",
     "url": "http://localhost:3001",
     "tcp": null,
     "check": "http",
@@ -242,6 +260,7 @@ For the config above, `devusher --list --json` prints an array with one object p
   },
   {
     "name": "RabbitMQ",
+    "group": "backend",
     "url": null,
     "tcp": 5672,
     "check": "tcp",
@@ -249,6 +268,7 @@ For the config above, `devusher --list --json` prints an array with one object p
   },
   {
     "name": "Worker",
+    "group": "backend",
     "url": null,
     "tcp": null,
     "check": "docker",
@@ -256,6 +276,7 @@ For the config above, `devusher --list --json` prints an array with one object p
   },
   {
     "name": "Console",
+    "group": null,
     "url": "https://console.example.com",
     "tcp": null,
     "check": "none",
@@ -267,6 +288,7 @@ For the config above, `devusher --list --json` prints an array with one object p
 | Field | Type |
 |---|---|
 | `name` | string |
+| `group` | string (trimmed), or `null` when the service has no group (missing, empty or only whitespace) |
 | `url` | string, or `null` when the service has no `url` |
 | `tcp` | number, or `null` when the service has no `tcp` |
 | `check` | `"tcp"`, `"http"`, `"docker"` or `"none"`: the check that actually runs (`"tcp"` for an `http` check on an `https://` URL) |

@@ -28,7 +28,25 @@
     cursor: default;
     overflow: hidden;
   }
-  #list { padding: 10px 8px; }
+  /* The gutter is always reserved, so rows do not move when the scrollbar
+     appears; it replaces the right padding, so rows keep their width. */
+  #list {
+    height: 100%;
+    padding: 10px 0 10px 8px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+    scroll-padding: 10px 0;
+  }
+  #list::-webkit-scrollbar { width: 8px; }
+  #list::-webkit-scrollbar-track { background: transparent; }
+  #list::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: 4px;
+    background: #3a3f4b;
+    background-clip: padding-box;
+  }
+  #list::-webkit-scrollbar-thumb:hover { background-color: #4a5060; }
   .row {
     display: flex;
     align-items: center;
@@ -59,17 +77,68 @@
   }
   .row:not(.hasTab) .name { color: var(--muted); }
   .hint { flex: none; color: var(--muted); font-size: 11px; }
+  .header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    height: 28px;
+    margin: 8px 0 2px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 6px;
+    border-left: 3px solid transparent;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+  }
+  .section:first-child .header { margin-top: 0; }
+  .header:hover { background: var(--row-hover); color: var(--text); }
+  .header:focus { outline: none; }
+  .header:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+  .header.active { background: var(--row-active); border-left-color: var(--accent); color: var(--text); }
+  .chevron {
+    flex: none;
+    width: 10px;
+    font-size: 10px;
+    text-align: center;
+    transition: transform 0.1s;
+  }
+  .section.collapsed .chevron { transform: rotate(-90deg); }
+  .groupName {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .section:not(.collapsed) .summary { display: none; }
+  .count { flex: none; font-size: 11px; font-weight: normal; }
 </style>
 </head>
 <body>
 <div id="list"></div>
 <script>
   // Replaced by the host. Names only: the sidebar never receives URLs.
-  var services = __SERVICES__;
+  // `services` is in config order (the indices of setStatus, setActive and
+  // select:<i>); `sections` is the display order.
+  var data = __SIDEBAR__;
+  var services = data.services;
+  var sections = data.sections;
+  var grouped = sections.some(function (section) { return section.name !== null; });
 
   var list = document.getElementById("list");
+  // Indexed like the config.
   var rows = [];
   var dots = [];
+  var statuses = [];
+  var active = -1;
+  // One per section when `grouped`. Collapsed state lives only here.
+  var groups = [];
 
   function send(message) {
     if (window.ipc && typeof window.ipc.postMessage === "function") {
@@ -77,7 +146,8 @@
     }
   }
 
-  services.forEach(function (service, index) {
+  function makeRow(index) {
+    var service = services[index];
     var row = document.createElement("div");
     row.className = "row" + (service.hasTab ? " hasTab" : "");
 
@@ -103,22 +173,138 @@
       });
     }
 
-    list.appendChild(row);
-    rows.push(row);
-    dots.push(dot);
-  });
+    rows[index] = row;
+    dots[index] = dot;
+    return row;
+  }
 
-  window.setStatus = function (statuses) {
-    dots.forEach(function (dot, index) {
-      var status = statuses[index];
-      dot.className = "dot" + (status === "up" || status === "down" ? " " + status : "");
+  function dotClass(status) {
+    return "dot" + (status === "up" || status === "down" ? " " + status : "");
+  }
+
+  // Red if any service is down, green if every checked service is up, grey
+  // otherwise (unknown, no checks, or some up and some unknown).
+  function summaryStatus(section) {
+    var down = false;
+    var checked = 0;
+    var up = 0;
+    section.services.forEach(function (index) {
+      if (statuses[index] === "down") down = true;
+      if (services[index].checked) {
+        checked += 1;
+        if (statuses[index] === "up") up += 1;
+      }
     });
+    if (down) return "down";
+    return checked > 0 && up === checked ? "up" : "unknown";
+  }
+
+  function refreshGroups() {
+    groups.forEach(function (group) {
+      group.summary.className = "dot summary " + dotClass(summaryStatus(group.section));
+      var holdsActive = group.section.services.indexOf(active) !== -1;
+      group.header.classList.toggle("active", group.collapsed && holdsActive);
+    });
+  }
+
+  function setCollapsed(group, collapsed) {
+    group.collapsed = collapsed;
+    group.element.classList.toggle("collapsed", collapsed);
+    group.body.hidden = collapsed;
+    group.header.setAttribute("aria-expanded", collapsed ? "false" : "true");
+    refreshGroups();
+  }
+
+  sections.forEach(function (section, sectionIndex) {
+    if (!grouped) {
+      section.services.forEach(function (index) {
+        list.appendChild(makeRow(index));
+      });
+      return;
+    }
+
+    var element = document.createElement("div");
+    element.className = "section";
+
+    var label = section.name === null ? "Ungrouped" : section.name;
+    var header = document.createElement("button");
+    header.type = "button";
+    header.className = "header";
+    header.title = label;
+    header.setAttribute("aria-expanded", "true");
+    header.setAttribute("aria-controls", "section-" + sectionIndex);
+
+    var chevron = document.createElement("span");
+    chevron.className = "chevron";
+    chevron.setAttribute("aria-hidden", "true");
+    chevron.textContent = "\u25BE";
+    header.appendChild(chevron);
+
+    var name = document.createElement("span");
+    name.className = "groupName";
+    name.textContent = label;
+    header.appendChild(name);
+
+    var summary = document.createElement("span");
+    summary.setAttribute("aria-hidden", "true");
+    header.appendChild(summary);
+
+    var count = document.createElement("span");
+    count.className = "count";
+    count.textContent = String(section.services.length);
+    header.appendChild(count);
+
+    var body = document.createElement("div");
+    body.id = "section-" + sectionIndex;
+    section.services.forEach(function (index) {
+      body.appendChild(makeRow(index));
+    });
+
+    element.appendChild(header);
+    element.appendChild(body);
+    list.appendChild(element);
+
+    var group = {
+      section: section,
+      element: element,
+      header: header,
+      summary: summary,
+      body: body,
+      collapsed: false
+    };
+    header.addEventListener("click", function () {
+      setCollapsed(group, !group.collapsed);
+    });
+    groups.push(group);
+  });
+  refreshGroups();
+
+  window.setStatus = function (next) {
+    statuses = next;
+    dots.forEach(function (dot, index) {
+      dot.className = dotClass(statuses[index]);
+    });
+    refreshGroups();
   };
 
-  window.setActive = function (active) {
+  // Selecting a service (click, shortcut, menu, startup) expands its group
+  // and scrolls its row into view.
+  window.setActive = function (next) {
+    var changed = next !== active;
+    active = next;
     rows.forEach(function (row, index) {
       row.classList.toggle("active", index === active);
     });
+    groups.forEach(function (group) {
+      if (group.collapsed && group.section.services.indexOf(active) !== -1) {
+        setCollapsed(group, false);
+        changed = true;
+      }
+    });
+    refreshGroups();
+    if (changed && rows[active]) {
+      rows[active].scrollIntoView({ block: "nearest" });
+    }
   };
 
   send("ready");

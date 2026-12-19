@@ -6,7 +6,7 @@
 //! - `ready` (sidebar): the sidebar loaded; the host re-sends status and active tab.
 //! - `select:<i>` (sidebar): select the service at index `<i>` of the config.
 //! - `tab:<k>` (sidebar, toolbar, menu; k = 1..9): select the k-th service
-//!   that has a tab.
+//!   that has a tab, in sidebar order (see `tab_services`).
 //! - `reload` (sidebar, toolbar, menu): reload the active tab.
 //! - `devtools` (sidebar, toolbar, menu): open the Web Inspector of the active tab.
 //! - `back` / `forward` (sidebar, toolbar, menu): move the active tab through
@@ -29,13 +29,17 @@
 use serde::Serialize;
 
 use crate::config::Service;
+use crate::groups::{display_order, sections, Section};
 use crate::health::{Check, Status};
 
 /// Longest accepted message, in bytes. Anything longer is ignored.
 pub const MAX_MESSAGE_BYTES: usize = 64;
 
-/// Placeholder in `sidebar.html` that is replaced by the service list.
-pub const SERVICES_PLACEHOLDER: &str = "__SERVICES__";
+/// Placeholder in `sidebar.html` that is replaced by the sidebar data.
+pub const SIDEBAR_PLACEHOLDER: &str = "__SIDEBAR__";
+
+/// Number of `tab:<k>` shortcuts (Cmd+1..9).
+const SHORTCUTS: usize = 9;
 
 /// Which webview sent a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,13 +121,22 @@ fn parse_index(digits: &str) -> Option<usize> {
     digits.parse().ok()
 }
 
-/// Indices (in config order) of the services that have a tab.
+/// Config indices of the services that have a tab, in the order the sidebar
+/// shows them (groups in order, services in order inside each). `tab:<k>`,
+/// the shortcut hints, the Tabs menu and the startup tab follow this order.
 pub fn tab_services(services: &[Service]) -> Vec<usize> {
-    services
-        .iter()
-        .enumerate()
-        .filter(|(_, service)| service.has_tab())
-        .map(|(index, _)| index)
+    display_order(&sections(services))
+        .into_iter()
+        .filter(|&index| services[index].has_tab())
+        .collect()
+}
+
+/// Labels of the Tabs menu: the item for `tab:<k>` is the k-th name.
+pub fn tab_names(services: &[Service]) -> Vec<&str> {
+    tab_services(services)
+        .into_iter()
+        .take(SHORTCUTS)
+        .map(|index| services[index].name.as_str())
         .collect()
 }
 
@@ -172,34 +185,43 @@ pub fn decide(
 #[derive(Serialize)]
 struct SidebarEntry<'a> {
     name: &'a str,
-    group: Option<&'a str>,
     #[serde(rename = "hasTab")]
     has_tab: bool,
+    /// False for a service without a check: a collapsed group's summary dot
+    /// ignores it.
+    checked: bool,
     shortcut: Option<usize>,
 }
 
-/// The service list for the sidebar. It never contains URLs.
-pub fn sidebar_services_json(services: &[Service]) -> String {
-    let mut next_shortcut = 1;
-    let entries: Vec<SidebarEntry<'_>> = services
+#[derive(Serialize)]
+struct SidebarData<'a> {
+    /// One entry per service, in config order.
+    services: Vec<SidebarEntry<'a>>,
+    /// The display order. A single unnamed section means no headers.
+    sections: Vec<Section>,
+}
+
+/// The data of the sidebar: services in config order and the sections that
+/// lay them out. It never contains URLs.
+pub fn sidebar_json(services: &[Service]) -> String {
+    let mut shortcuts = vec![None; services.len()];
+    for (k, &index) in tab_services(services).iter().take(SHORTCUTS).enumerate() {
+        shortcuts[index] = Some(k + 1);
+    }
+    let entries = services
         .iter()
-        .map(|service| {
-            let shortcut = if service.has_tab() {
-                let k = next_shortcut;
-                next_shortcut += 1;
-                (k <= 9).then_some(k)
-            } else {
-                None
-            };
-            SidebarEntry {
-                name: &service.name,
-                group: service.group.as_deref(),
-                has_tab: service.has_tab(),
-                shortcut,
-            }
+        .zip(shortcuts)
+        .map(|(service, shortcut)| SidebarEntry {
+            name: &service.name,
+            has_tab: service.has_tab(),
+            checked: service.health.is_some(),
+            shortcut,
         })
         .collect();
-    script_safe_json(&entries)
+    script_safe_json(&SidebarData {
+        services: entries,
+        sections: sections(services),
+    })
 }
 
 /// JSON for a `<script>` element: no string in it can close the element or
@@ -209,9 +231,9 @@ fn script_safe_json(value: &impl Serialize) -> String {
     json.replace("</", "<\\/").replace("<!--", "<\\!--")
 }
 
-/// Fills the `__SERVICES__` placeholder of the sidebar template.
+/// Fills the `__SIDEBAR__` placeholder of the sidebar template.
 pub fn render_sidebar_html(template: &str, services: &[Service]) -> String {
-    template.replacen(SERVICES_PLACEHOLDER, &sidebar_services_json(services), 1)
+    template.replacen(SIDEBAR_PLACEHOLDER, &sidebar_json(services), 1)
 }
 
 /// Placeholder in `placeholder.html` that is replaced by the page data.
