@@ -153,9 +153,9 @@ fn list_prints_aligned_text() {
     assert_eq!(
         run.stdout,
         "\
-Web          http://127.0.0.1:3000     tcp   tab
-Postgres     tcp 5432                  tcp   no tab
-Docs \"v2\" ✓  https://docs.example.com  none  tab
+Web          -  http://127.0.0.1:3000     tcp   tab
+Postgres     -  tcp 5432                  tcp   no tab
+Docs \"v2\" ✓  -  https://docs.example.com  none  tab
 "
     );
 }
@@ -169,14 +169,104 @@ fn list_json_prints_the_documented_shape() {
     assert_eq!(
         json(&run.stdout),
         json!([
-            { "name": "Web", "url": "http://127.0.0.1:3000", "tcp": null,
+            { "name": "Web", "group": null, "url": "http://127.0.0.1:3000", "tcp": null,
               "check": "tcp", "has_tab": true },
-            { "name": "Postgres", "url": null, "tcp": 5432,
+            { "name": "Postgres", "group": null, "url": null, "tcp": 5432,
               "check": "tcp", "has_tab": false },
-            { "name": "Docs \"v2\" ✓", "url": "https://docs.example.com", "tcp": null,
-              "check": "none", "has_tab": true }
+            { "name": "Docs \"v2\" ✓", "group": null, "url": "https://docs.example.com",
+              "tcp": null, "check": "none", "has_tab": true }
         ])
     );
+}
+
+/// Interleaved groups, an ungrouped service first, a blank group and a
+/// padded one.
+const GROUPED_CONFIG: &str = r#"{
+  "services": [
+    { "name": "Mail", "url": "http://127.0.0.1:8025" },
+    { "name": "Web", "group": "Apps", "url": "http://127.0.0.1:3000" },
+    { "name": "Postgres", "group": "Data", "tcp": 5432 },
+    { "name": "Api", "group": " Apps ", "url": "http://127.0.0.1:3001" },
+    { "name": "Redis", "group": "  ", "tcp": 6379 }
+  ]
+}"#;
+
+#[test]
+fn list_shows_groups_in_config_order() {
+    let dir = TempDir::new("list-groups");
+    let dir = dir.write("services.json", GROUPED_CONFIG);
+    let run = devusher(dir, &["--list", "services.json"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "\
+Mail      -     http://127.0.0.1:8025  tcp  tab
+Web       Apps  http://127.0.0.1:3000  tcp  tab
+Postgres  Data  tcp 5432               tcp  no tab
+Api       Apps  http://127.0.0.1:3001  tcp  tab
+Redis     -     tcp 6379               tcp  no tab
+"
+    );
+}
+
+#[test]
+fn list_json_has_the_group_after_the_name() {
+    let dir = TempDir::new("list-groups-json");
+    let dir = dir.write("services.json", GROUPED_CONFIG);
+    let run = devusher(dir, &["--list", "--json", "services.json"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(
+        json(&run.stdout),
+        json!([
+            { "name": "Mail", "group": null, "url": "http://127.0.0.1:8025", "tcp": null,
+              "check": "tcp", "has_tab": true },
+            { "name": "Web", "group": "Apps", "url": "http://127.0.0.1:3000", "tcp": null,
+              "check": "tcp", "has_tab": true },
+            { "name": "Postgres", "group": "Data", "url": null, "tcp": 5432,
+              "check": "tcp", "has_tab": false },
+            { "name": "Api", "group": "Apps", "url": "http://127.0.0.1:3001", "tcp": null,
+              "check": "tcp", "has_tab": true },
+            { "name": "Redis", "group": null, "url": null, "tcp": 6379,
+              "check": "tcp", "has_tab": false }
+        ])
+    );
+    let first = run.stdout.lines().nth(2).unwrap_or_default();
+    let second = run.stdout.lines().nth(3).unwrap_or_default();
+    assert!(
+        first.contains("\"name\"") && second.contains("\"group\""),
+        "{}",
+        run.stdout
+    );
+}
+
+#[test]
+fn check_output_ignores_groups() {
+    let up = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = up.local_addr().unwrap().port();
+    let dir = TempDir::new("check-groups");
+    let config = format!(
+        r#"{{"services":[
+          {{"name":"Loose","url":"http://127.0.0.1:{port}"}},
+          {{"name":"Web","group":"Apps","url":"http://127.0.0.1:{port}"}}
+        ]}}"#
+    );
+    let dir = dir.write("services.json", &config);
+    let run = devusher(dir, &["--check", "services.json"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(
+        run.stdout,
+        format!("up  Loose  127.0.0.1:{port}\nup  Web    127.0.0.1:{port}\n")
+    );
+    let run = devusher(dir, &["--check", "--json", "services.json"]);
+    assert_eq!(
+        json(&run.stdout),
+        json!([
+            { "name": "Loose", "status": "up", "target": format!("127.0.0.1:{port}") },
+            { "name": "Web", "status": "up", "target": format!("127.0.0.1:{port}") }
+        ])
+    );
+    drop(up);
 }
 
 #[test]
@@ -492,7 +582,7 @@ fn check_http_up_below_500_down_otherwise_and_honors_path() {
     let list = json(&run.stdout);
     for entry in list.as_array().unwrap() {
         assert_eq!(entry["check"], "http", "{entry}");
-        assert_eq!(entry.as_object().unwrap().len(), 5, "no new field: {entry}");
+        assert_eq!(entry.as_object().unwrap().len(), 6, "no new field: {entry}");
     }
 }
 
@@ -556,7 +646,7 @@ fn check_http_on_https_warns_once_and_checks_tcp() {
     assert_eq!(run.stderr, warning);
     assert_eq!(
         run.stdout,
-        format!("Secure  https://127.0.0.1:{port}  tcp  tab\n")
+        format!("Secure  -  https://127.0.0.1:{port}  tcp  tab\n")
     );
 
     let run = devusher(dir, &["--check", "--json", "services.json"]);
@@ -750,13 +840,13 @@ down  Gone     docker:gone
         assert_eq!(run.code, 0, "{}", run.stderr);
         assert!(
             run.stdout
-                .starts_with("Web      -                   docker  no tab\n"),
+                .starts_with("Web      -  -                   docker  no tab\n"),
             "{}",
             run.stdout
         );
         assert!(
             run.stdout
-                .contains("Chunky   http://127.0.0.1:1  docker  tab\n"),
+                .contains("Chunky   -  http://127.0.0.1:1  docker  tab\n"),
             "{}",
             run.stdout
         );

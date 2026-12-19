@@ -53,7 +53,7 @@ pub struct App {
     window: Window,
     proxy: EventLoopProxy<UserEvent>,
     services: Vec<Service>,
-    /// Service indices that have a tab, in config order.
+    /// Service indices that have a tab, in sidebar order (`ipc::tab_services`).
     tab_services: Vec<usize>,
     active: Option<usize>,
     /// Health of each service: the sidebar dots.
@@ -128,8 +128,8 @@ impl App {
         self.services.iter().map(|s| s.health.clone()).collect()
     }
 
-    /// Startup selection: the first service that has a `url`. If none has one,
-    /// only the sidebar is shown.
+    /// Startup selection: the first service in the sidebar that has a `url`.
+    /// If none has one, only the sidebar is shown.
     pub fn select_initial(&mut self) {
         if let Some(&first) = self.tab_services.first() {
             self.select(first);
@@ -381,12 +381,14 @@ impl App {
             if let Some(tab) = self.active_tab() {
                 tab.pane.set_visible(true);
             }
-            self.send_active();
             self.refresh_url();
             // Only probes a tab that already loaded: a brand-new tab gets its
             // first probe after `keys.js` sends `nav`.
             self.probe_active_url();
         }
+        // Also when it was already active: the sidebar expands the group of
+        // the active service, which the user may have collapsed since.
+        self.send_active();
         if let Some(tab) = self.active_tab() {
             let _ = tab.pane.webview().focus();
         }

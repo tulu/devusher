@@ -24,7 +24,7 @@ pub const TIMEOUT_MS_RANGE: std::ops::RangeInclusive<i64> = 100..=30_000;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Service {
     pub name: String,
-    /// Sidebar group. Parsed and forwarded to the sidebar, which does not render it yet.
+    /// Sidebar group as written in the config. Use `group_name` to read it.
     pub group: Option<String>,
     /// A service with a `url` gets a tab.
     pub url: Option<String>,
@@ -37,6 +37,15 @@ pub struct Service {
 impl Service {
     pub fn has_tab(&self) -> bool {
         self.url.is_some()
+    }
+
+    /// The group, trimmed. `None` when it is missing, empty or only
+    /// whitespace. Names are compared exactly (case-sensitive).
+    pub fn group_name(&self) -> Option<&str> {
+        self.group
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
     }
 }
 

@@ -26,6 +26,10 @@ breaking changes).
   `DOCKER_HOST` (`unix://`), `~/.docker/run/docker.sock` or `/var/run/docker.sock`.
 - `--list` and `--check` show and report the new check kinds; in `--check --json`, `target` is
   `host:port`, `http://host:port/path` or `docker:<container>`.
+- Sidebar groups: services with the same `group` are listed under a collapsible header; services
+  without a group go under "Ungrouped". `Cmd+1..9` follow the sidebar order. `--list` shows the
+  group (a `group` field in `--list --json`).
+- The sidebar scrolls when the list is taller than the window.
 - App icon.
 - CI on GitHub Actions.
 

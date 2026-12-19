@@ -85,6 +85,88 @@ fn tab_services_skips_services_without_a_url() {
     assert_eq!(tab_services(&services), vec![0, 2]);
 }
 
+fn grouped(name: &str, group: Option<&str>, url: Option<&str>) -> Service {
+    Service {
+        group: group.map(str::to_string),
+        ..service(name, url)
+    }
+}
+
+/// Config order: Web(Apps) Db(Data, no tab) Mail(-) Api(Apps) Admin(Data)
+/// Worker(Apps, no tab). Sidebar order: Apps [Web Api Worker], Data [Db
+/// Admin], Ungrouped [Mail].
+fn grouped_services() -> Vec<Service> {
+    vec![
+        grouped("Web", Some("Apps"), Some("http://localhost:1")),
+        grouped("Db", Some("Data"), None),
+        grouped("Mail", None, Some("http://localhost:3")),
+        grouped("Api", Some("Apps"), Some("http://localhost:4")),
+        grouped("Admin", Some("Data"), Some("http://localhost:5")),
+        grouped("Worker", Some("Apps"), None),
+    ]
+}
+
+#[test]
+fn tab_services_follow_the_sidebar_order() {
+    assert_eq!(tab_services(&grouped_services()), vec![0, 3, 4, 2]);
+}
+
+#[test]
+fn tab_services_keep_config_order_without_groups() {
+    let mut services = grouped_services();
+    for service in &mut services {
+        service.group = None;
+    }
+    assert_eq!(tab_services(&services), vec![0, 2, 3, 4]);
+}
+
+#[test]
+fn the_tabs_menu_lists_the_first_nine_tabs_in_sidebar_order() {
+    assert_eq!(
+        tab_names(&grouped_services()),
+        ["Web", "Api", "Admin", "Mail"]
+    );
+    let many: Vec<Service> = (0..12)
+        .map(|i| {
+            let group = if i == 0 || i >= 6 { "Early" } else { "Late" };
+            grouped(&format!("S{i}"), Some(group), Some("http://localhost:1"))
+        })
+        .collect();
+    assert_eq!(
+        tab_names(&many),
+        ["S0", "S6", "S7", "S8", "S9", "S10", "S11", "S1", "S2"]
+    );
+}
+
+#[test]
+fn tab_k_and_select_use_the_sidebar_order_and_config_indices() {
+    let tabs = tab_services(&grouped_services());
+    let expected = [(1, 0), (2, 3), (3, 4), (4, 2)];
+    for (k, index) in expected {
+        for source in [Source::Menu, Source::Sidebar, Source::Toolbar] {
+            assert_eq!(
+                decide(&format!("tab:{k}"), source, None, &tabs),
+                Some(Action::SelectService(index)),
+                "tab:{k} from {source:?}"
+            );
+        }
+    }
+    assert_eq!(decide("tab:5", Source::Menu, Some(0), &tabs), None);
+    // `select:<i>` still names a config index, whatever its position.
+    for index in [0, 2, 3, 4] {
+        assert_eq!(
+            decide(&format!("select:{index}"), Source::Sidebar, None, &tabs),
+            Some(Action::SelectService(index))
+        );
+    }
+    for index in [1, 5, 6] {
+        assert_eq!(
+            decide(&format!("select:{index}"), Source::Sidebar, None, &tabs),
+            None
+        );
+    }
+}
+
 #[test]
 fn ready_and_select_only_come_from_the_sidebar() {
     let tabs = [0, 2];
@@ -179,6 +261,10 @@ fn decide_ignores_garbage() {
     assert_eq!(decide("rm -rf /", Source::Sidebar, Some(0), &tabs), None);
 }
 
+fn sidebar(services: &[Service]) -> serde_json::Value {
+    serde_json::from_str(&sidebar_json(services)).unwrap()
+}
+
 #[test]
 fn sidebar_json_has_shortcuts_only_for_rows_with_a_tab() {
     let mut services = vec![
@@ -186,16 +272,39 @@ fn sidebar_json_has_shortcuts_only_for_rows_with_a_tab() {
         service("Mongo", None),
         service("Mail", Some("http://localhost:3")),
     ];
-    services[2].group = Some("Tools".to_string());
-    let json = sidebar_services_json(&services);
-    let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+    services[1].health = None;
     assert_eq!(
-        parsed,
-        serde_json::json!([
-            {"name": "API", "group": null, "hasTab": true, "shortcut": 1},
-            {"name": "Mongo", "group": null, "hasTab": false, "shortcut": null},
-            {"name": "Mail", "group": "Tools", "hasTab": true, "shortcut": 2},
-        ])
+        sidebar(&services),
+        serde_json::json!({
+            "services": [
+                {"name": "API", "hasTab": true, "checked": true, "shortcut": 1},
+                {"name": "Mongo", "hasTab": false, "checked": false, "shortcut": null},
+                {"name": "Mail", "hasTab": true, "checked": true, "shortcut": 2},
+            ],
+            "sections": [{"name": null, "services": [0, 1, 2]}],
+        })
+    );
+}
+
+#[test]
+fn sidebar_json_numbers_shortcuts_in_sidebar_order() {
+    assert_eq!(
+        sidebar(&grouped_services()),
+        serde_json::json!({
+            "services": [
+                {"name": "Web", "hasTab": true, "checked": true, "shortcut": 1},
+                {"name": "Db", "hasTab": false, "checked": true, "shortcut": null},
+                {"name": "Mail", "hasTab": true, "checked": true, "shortcut": 4},
+                {"name": "Api", "hasTab": true, "checked": true, "shortcut": 2},
+                {"name": "Admin", "hasTab": true, "checked": true, "shortcut": 3},
+                {"name": "Worker", "hasTab": false, "checked": true, "shortcut": null},
+            ],
+            "sections": [
+                {"name": "Apps", "services": [0, 3, 5]},
+                {"name": "Data", "services": [1, 4]},
+                {"name": null, "services": [2]},
+            ],
+        })
     );
 }
 
@@ -204,40 +313,75 @@ fn sidebar_json_has_no_shortcut_past_nine() {
     let services: Vec<Service> = (0..11)
         .map(|i| service(&format!("S{i}"), Some("http://localhost:1")))
         .collect();
-    let parsed: serde_json::Value =
-        serde_json::from_str(&sidebar_services_json(&services)).unwrap();
-    assert_eq!(parsed[8]["shortcut"], 9);
-    assert_eq!(parsed[9]["shortcut"], serde_json::Value::Null);
-    assert_eq!(parsed[10]["shortcut"], serde_json::Value::Null);
+    let parsed = sidebar(&services);
+    assert_eq!(parsed["services"][8]["shortcut"], 9);
+    assert_eq!(parsed["services"][9]["shortcut"], serde_json::Value::Null);
+    assert_eq!(parsed["services"][10]["shortcut"], serde_json::Value::Null);
+}
+
+#[test]
+fn sidebar_json_stops_shortcuts_at_the_ninth_service_in_sidebar_order() {
+    // Config order: B0 A1 B2 A3 ... A11. Sidebar order: B0 B2 ... B10, A1 ... A11.
+    let services: Vec<Service> = (0..12)
+        .map(|i| {
+            let group = if i % 2 == 0 { "B" } else { "A" };
+            grouped(
+                &format!("{group}{i}"),
+                Some(group),
+                Some("http://localhost:1"),
+            )
+        })
+        .collect();
+    let parsed = sidebar(&services);
+    let shortcut = |i: usize| parsed["services"][i]["shortcut"].as_u64();
+    for (k, i) in [0, 2, 4, 6, 8, 10, 1, 3, 5].into_iter().enumerate() {
+        assert_eq!(shortcut(i), Some(k as u64 + 1), "service {i}");
+    }
+    for i in [7, 9, 11] {
+        assert_eq!(shortcut(i), None, "service {i}");
+    }
 }
 
 #[test]
 fn sidebar_json_never_contains_urls() {
-    let services = vec![service("API", Some("http://localhost:4242/secret"))];
-    let json = sidebar_services_json(&services);
+    let services = vec![grouped(
+        "API",
+        Some("Apps"),
+        Some("http://localhost:4242/secret"),
+    )];
+    let json = sidebar_json(&services);
     assert!(!json.contains("4242"));
     assert!(!json.contains("secret"));
 }
 
 #[test]
 fn sidebar_json_cannot_close_the_script_tag() {
-    let services = vec![service("</script><script>alert(1)</script><!--", None)];
-    let json = sidebar_services_json(&services);
+    let hostile = "</script><script>alert(1)</script><!--";
+    let services = vec![grouped(hostile, Some(hostile), None)];
+    let json = sidebar_json(&services);
     assert!(!json.contains("</"), "{json}");
     assert!(!json.contains("<!--"), "{json}");
     // Still the same data once a JS engine unescapes it (`<\/` is `</` in a JS string).
     let parsed: serde_json::Value =
         serde_json::from_str(&json.replace("<\\/", "</").replace("<\\!--", "<!--")).unwrap();
-    assert_eq!(parsed[0]["name"], "</script><script>alert(1)</script><!--");
+    assert_eq!(parsed["services"][0]["name"], hostile);
+    assert_eq!(parsed["sections"][0]["name"], hostile);
 }
 
 #[test]
 fn render_replaces_the_placeholder_once() {
-    let services = vec![service("__SERVICES__", None)];
-    let html = render_sidebar_html("<script>const s = __SERVICES__;</script>", &services);
-    assert!(html.starts_with("<script>const s = [{"));
+    let services = vec![grouped("__SIDEBAR__", Some("__SIDEBAR__"), None)];
+    let html = render_sidebar_html("<script>const s = __SIDEBAR__;</script>", &services);
+    assert!(html.starts_with("<script>const s = {\"services\":[{"));
     // A name equal to the placeholder is data, not a second substitution.
-    assert_eq!(html.matches("__SERVICES__").count(), 1);
+    assert_eq!(html.matches("__SIDEBAR__").count(), 2);
+}
+
+#[test]
+fn the_sidebar_template_has_the_placeholder_once() {
+    let template = include_str!("../sidebar.html");
+    assert_eq!(template.matches(SIDEBAR_PLACEHOLDER).count(), 1);
+    assert!(!template.contains("innerHTML"));
 }
 
 #[test]

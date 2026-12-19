@@ -25,12 +25,68 @@ fn list_text_aligns_columns_in_config_order() {
     assert_eq!(
         list_text(&sample()),
         "\
-Web       http://localhost:3000        tcp   tab
-Postgres  tcp 5432                     tcp   no tab
-Console   https://console.example.com  none  tab
-Docs      http://localhost:4000        none  tab
+Web       -  http://localhost:3000        tcp   tab
+Postgres  -  tcp 5432                     tcp   no tab
+Console   -  https://console.example.com  none  tab
+Docs      -  http://localhost:4000        none  tab
 "
     );
+}
+
+fn grouped() -> Vec<Service> {
+    services(
+        r#"{
+          "services": [
+            { "name": "Web", "group": "Apps", "url": "http://localhost:3000" },
+            { "name": "Postgres", "group": " Data ", "tcp": 5432 },
+            { "name": "Console", "url": "https://console.example.com" },
+            { "name": "Api", "group": "Apps", "url": "http://localhost:3001" },
+            { "name": "Blank", "group": "  ", "tcp": 1 }
+          ]
+        }"#,
+    )
+}
+
+#[test]
+fn list_text_shows_the_group_and_keeps_config_order() {
+    assert_eq!(
+        list_text(&grouped()),
+        "\
+Web       Apps  http://localhost:3000        tcp   tab
+Postgres  Data  tcp 5432                     tcp   no tab
+Console   -     https://console.example.com  none  tab
+Api       Apps  http://localhost:3001        tcp   tab
+Blank     -     tcp 1                        tcp   no tab
+"
+    );
+}
+
+#[test]
+fn list_json_has_the_trimmed_group_or_null() {
+    let value: Value = serde_json::from_str(&list_json(&grouped())).unwrap();
+    let groups: Vec<&Value> = value
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| &entry["group"])
+        .collect();
+    assert_eq!(
+        groups,
+        [
+            &json!("Apps"),
+            &json!("Data"),
+            &Value::Null,
+            &json!("Apps"),
+            &Value::Null
+        ]
+    );
+    let names: Vec<&str> = value
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Web", "Postgres", "Console", "Api", "Blank"]);
 }
 
 #[test]
@@ -43,7 +99,7 @@ fn list_text_aligns_by_characters_not_bytes() {
     ));
     assert_eq!(
         text,
-        "Café ☕  tcp 1   tcp  no tab\nAbcdef  tcp 22  tcp  no tab\n"
+        "Café ☕  -  tcp 1   tcp  no tab\nAbcdef  -  tcp 22  tcp  no tab\n"
     );
 }
 
@@ -77,13 +133,13 @@ fn list_json_shape() {
     assert_eq!(
         value,
         json!([
-            { "name": "Web", "url": "http://localhost:3000", "tcp": null,
+            { "name": "Web", "group": null, "url": "http://localhost:3000", "tcp": null,
               "check": "tcp", "has_tab": true },
-            { "name": "Postgres", "url": null, "tcp": 5432,
+            { "name": "Postgres", "group": null, "url": null, "tcp": 5432,
               "check": "tcp", "has_tab": false },
-            { "name": "Console", "url": "https://console.example.com", "tcp": null,
-              "check": "none", "has_tab": true },
-            { "name": "Docs", "url": "http://localhost:4000", "tcp": 4001,
+            { "name": "Console", "group": null, "url": "https://console.example.com",
+              "tcp": null, "check": "none", "has_tab": true },
+            { "name": "Docs", "group": null, "url": "http://localhost:4000", "tcp": 4001,
               "check": "none", "has_tab": true }
         ])
     );
@@ -91,11 +147,18 @@ fn list_json_shape() {
 
 #[test]
 fn list_json_keeps_the_documented_field_order() {
-    let text = list_json(&sample()[..1]);
-    let positions: Vec<usize> = ["\"name\"", "\"url\"", "\"tcp\"", "\"check\"", "\"has_tab\""]
-        .iter()
-        .map(|field| text.find(field).unwrap())
-        .collect();
+    let text = list_json(&grouped()[..1]);
+    let positions: Vec<usize> = [
+        "\"name\"",
+        "\"group\"",
+        "\"url\"",
+        "\"tcp\"",
+        "\"check\"",
+        "\"has_tab\"",
+    ]
+    .iter()
+    .map(|field| text.find(field).unwrap())
+    .collect();
     assert!(positions.windows(2).all(|pair| pair[0] < pair[1]), "{text}");
     assert!(text.ends_with("]\n"));
 }
@@ -195,12 +258,12 @@ fn list_shows_the_check_actually_used() {
     assert_eq!(
         list_text(&services),
         "\
-Web     http://localhost:3000   http    tab
-Secure  https://localhost:8443  tcp     tab
-Worker  -                       docker  no tab
-Admin   http://localhost:8080   docker  tab
-Db      tcp 5432                tcp     no tab
-Off     http://localhost:4000   none    tab
+Web     -  http://localhost:3000   http    tab
+Secure  -  https://localhost:8443  tcp     tab
+Worker  -  -                       docker  no tab
+Admin   -  http://localhost:8080   docker  tab
+Db      -  tcp 5432                tcp     no tab
+Off     -  http://localhost:4000   none    tab
 "
     );
 }
@@ -211,17 +274,17 @@ fn list_json_adds_no_field_for_the_new_kinds() {
     assert_eq!(
         value,
         json!([
-            { "name": "Web", "url": "http://localhost:3000", "tcp": null,
+            { "name": "Web", "group": null, "url": "http://localhost:3000", "tcp": null,
               "check": "http", "has_tab": true },
-            { "name": "Secure", "url": "https://localhost:8443", "tcp": null,
+            { "name": "Secure", "group": null, "url": "https://localhost:8443", "tcp": null,
               "check": "tcp", "has_tab": true },
-            { "name": "Worker", "url": null, "tcp": null,
+            { "name": "Worker", "group": null, "url": null, "tcp": null,
               "check": "docker", "has_tab": false },
-            { "name": "Admin", "url": "http://localhost:8080", "tcp": null,
+            { "name": "Admin", "group": null, "url": "http://localhost:8080", "tcp": null,
               "check": "docker", "has_tab": true },
-            { "name": "Db", "url": null, "tcp": 5432,
+            { "name": "Db", "group": null, "url": null, "tcp": 5432,
               "check": "tcp", "has_tab": false },
-            { "name": "Off", "url": "http://localhost:4000", "tcp": null,
+            { "name": "Off", "group": null, "url": "http://localhost:4000", "tcp": null,
               "check": "none", "has_tab": true }
         ])
     );
