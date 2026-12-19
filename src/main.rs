@@ -2,13 +2,16 @@
 //! webview per service, plus a health thread that polls each service.
 
 mod app;
+mod cli;
 mod config;
 mod health;
 mod ipc;
 mod layout;
 mod platform;
+mod report;
 
 use std::convert::Infallible;
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -19,14 +22,19 @@ use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder};
 use tao::window::WindowBuilder;
 
 use crate::app::App;
+use crate::cli::{Command, Mode, Options};
 use crate::config::{load_error_message, Config, DEFAULT_CONFIG_PATH};
-use crate::health::{spawn_health_thread, Status, POLL_INTERVAL};
+use crate::health::{check_all, spawn_health_thread, Status, CHECK_ONCE_TIMEOUT, POLL_INTERVAL};
 use crate::ipc::{tab_services, Source};
+use crate::report::CheckResult;
 
-/// Exit code for a missing or invalid config. User mistakes never panic.
+/// Exit code for a missing or invalid config, or a usage mistake. User
+/// mistakes never panic.
 const EXIT_CONFIG: u8 = 1;
 /// Exit code for window or webview creation failures.
 const EXIT_WINDOW: u8 = 2;
+/// Exit code of `--check` when at least one service is down.
+const EXIT_DOWN: u8 = 3;
 
 const WINDOW_WIDTH: f64 = 1400.0;
 const WINDOW_HEIGHT: f64 = 900.0;
@@ -44,18 +52,88 @@ pub enum UserEvent {
 }
 
 fn main() -> ExitCode {
-    let explicit_path = std::env::args_os().nth(1);
-    let explicit = explicit_path.is_some();
-    let path = explicit_path.map_or_else(|| PathBuf::from(DEFAULT_CONFIG_PATH), PathBuf::from);
-
-    let config = match Config::load(&path) {
-        Ok(config) => config,
+    // Everything up to `run` must work without a display: no tao, wry or
+    // `platform::*` calls.
+    let options = match cli::parse(std::env::args_os().skip(1)) {
+        Ok(Command::Help) => print_and_exit(&cli::help_text(), 0),
+        Ok(Command::Version) => print_and_exit(&cli::version_text(), 0),
+        Ok(Command::Run(options)) => options,
         Err(err) => {
-            eprintln!("devusher: {}", load_error_message(&err, explicit));
+            eprintln!("devusher: {}", cli::error_message(&err));
             return ExitCode::from(EXIT_CONFIG);
         }
     };
 
+    let config = match load_config(&options) {
+        Ok(config) => config,
+        Err(code) => return ExitCode::from(code),
+    };
+
+    match options.mode {
+        Mode::List => {
+            let text = if options.json {
+                report::list_json(&config.services)
+            } else {
+                report::list_text(&config.services)
+            };
+            print_and_exit(&text, 0)
+        }
+        Mode::Check => check_once(&config, options.json),
+        Mode::Window => run_window(config),
+    }
+}
+
+/// Loads the config named by the options, printing the error on failure.
+fn load_config(options: &Options) -> Result<Config, u8> {
+    let explicit = options.config.is_some();
+    let path = options
+        .config
+        .clone()
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_CONFIG_PATH));
+    Config::load(&path).map_err(|err| {
+        eprintln!("devusher: {}", load_error_message(&err, explicit));
+        EXIT_CONFIG
+    })
+}
+
+/// `--check`: every service once, in parallel, then exit with 3 if any is down.
+fn check_once(config: &Config, json: bool) -> ExitCode {
+    let targets: Vec<_> = config.services.iter().map(|s| s.health.clone()).collect();
+    let statuses = check_all(&targets, CHECK_ONCE_TIMEOUT);
+    let results: Vec<CheckResult> = config
+        .services
+        .iter()
+        .zip(&statuses)
+        .map(|(service, status)| CheckResult {
+            name: &service.name,
+            status: *status,
+            target: service.health.as_ref(),
+        })
+        .collect();
+    let text = if json {
+        report::check_json(&results)
+    } else {
+        report::check_text(&results)
+    };
+    let code = if statuses.contains(&Status::Down) {
+        EXIT_DOWN
+    } else {
+        0
+    };
+    print_and_exit(&text, code)
+}
+
+/// Writes `text` to stdout and exits with `code`. A closed stdout (for example
+/// `devusher --list | head -1`) is not an error.
+fn print_and_exit(text: &str, code: u8) -> ! {
+    let mut stdout = std::io::stdout().lock();
+    let _ = stdout.write_all(text.as_bytes());
+    let _ = stdout.flush();
+    std::process::exit(code.into())
+}
+
+/// The window app, unchanged by the headless modes.
+fn run_window(config: Config) -> ExitCode {
     match run(config) {
         Ok(never) => match never {},
         Err(message) => {

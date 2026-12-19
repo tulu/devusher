@@ -234,6 +234,15 @@ fn precedence_check_none_beats_tcp_and_url() {
 }
 
 #[test]
+fn the_configured_tcp_port_is_kept_even_when_not_checked() {
+    let unchecked = one(r#"{"name":"A","tcp":4000,"check":"none"}"#).unwrap();
+    assert_eq!(unchecked.tcp, Some(4000));
+
+    let url_only = one(r#"{"name":"B","url":"http://localhost:3000"}"#).unwrap();
+    assert_eq!(url_only.tcp, None);
+}
+
+#[test]
 fn explicit_check_tcp_matches_the_default_for_local_hosts() {
     let service = one(r#"{"name":"A","url":"http://localhost:3000","check":"tcp"}"#).unwrap();
     assert_eq!(service.health, Some(Target::new("localhost", 3000)));

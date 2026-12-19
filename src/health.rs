@@ -13,6 +13,9 @@ use std::time::Duration;
 pub const CONNECT_TIMEOUT: Duration = Duration::from_millis(300);
 /// Delay between two polling rounds.
 pub const POLL_INTERVAL: Duration = Duration::from_secs(2);
+/// Connect timeout for `devusher --check`, which checks once and has no
+/// second chance, so it waits longer than the polling thread.
+pub const CHECK_ONCE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Result of a health check, as shown by the sidebar dot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,6 +195,21 @@ pub fn check_service(target: Option<&Target>, timeout: Duration) -> Status {
         Some(target) if check_tcp(target, timeout) => Status::Up,
         Some(_) => Status::Down,
     }
+}
+
+/// Checks every target once, one thread per target, so the whole round takes
+/// about one `timeout` instead of one per target. Results are in input order.
+pub fn check_all(targets: &[Option<Target>], timeout: Duration) -> Vec<Status> {
+    thread::scope(|scope| {
+        let handles: Vec<_> = targets
+            .iter()
+            .map(|target| scope.spawn(move || check_service(target.as_ref(), timeout)))
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().expect("a check thread panicked"))
+            .collect()
+    })
 }
 
 /// Consecutive failed polls needed before a service that was up is reported

@@ -6,6 +6,7 @@ fn service(name: &str, url: Option<&str>) -> Service {
         name: name.to_string(),
         group: None,
         url: url.map(str::to_string),
+        tcp: None,
         health: Some(Target::new("localhost", 1)),
     }
 }
