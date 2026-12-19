@@ -15,6 +15,17 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
+## Continuous integration
+
+Every pull request (and every push to `main`) runs GitHub Actions (`.github/workflows/ci.yml`):
+
+- On macOS, required: `fmt` (`cargo fmt --check`), `clippy`
+  (`cargo clippy --all-targets -- -D warnings`) and `test` (`cargo test`).
+- On Linux and Windows, informational: `check-linux` and `check-windows` run
+  `cargo check --all-targets` to confirm the platform-generic code compiles.
+
+Running the three commands from "Build and test" locally before pushing avoids red PRs.
+
 ## Code layout
 
 - `src/platform/` is the only place with `#[cfg(target_os = ...)]`; `macos.rs` and `generic.rs`
