@@ -38,11 +38,13 @@ Running the three commands from "Build and test" locally before pushing avoids r
   everything else uses config indices. `http.rs` is the tiny HTTP/1.1 client used by
   the `http` and `docker` checks (no TLS, no redirects, no dependencies).
 - `cli.rs` parses the command line and `report.rs` formats the `--list` / `--check` output; both
-  are pure. `main.rs` handles `--help`, `--version`, `--list` and `--check` before any tao or wry
+  are pure. `log.rs` builds the `--verbose` lines (pure, so the exact lines are unit tested) and
+  holds `Logger`, a copyable flag that writes them to stderr; there is no global logging state. `main.rs` handles `--help`, `--version`, `--list` and `--check` before any tao or wry
   call and before any `platform::*` call other than `connect_unix`, so these modes never open a
   window.
 - Unit tests live in `tests.rs` submodules (`src/config/tests.rs`, `src/groups/tests.rs`, `src/ipc/tests.rs`,
-  `src/health/tests.rs`, `src/http/tests.rs`, `src/cli/tests.rs`, `src/report/tests.rs`) next to
+  `src/health/tests.rs`, `src/http/tests.rs`, `src/cli/tests.rs`, `src/report/tests.rs`,
+  `src/log/tests.rs`) next to
   the code they test. `src/http/tests.rs` feeds raw response bytes to the client through an
   in-memory stream.
 - `tests/cli.rs` runs the real binary in its headless modes (`--help`, `--version`, `--list`,
@@ -94,6 +96,8 @@ Run the demo (see [examples/README.md](examples/README.md)) and check:
 - [ ] with the window made short (or a config with 30 services) the sidebar scrolls with a slim dark scrollbar, the active row stays visible after `Cmd+n` (also when its group was collapsed), collapsing or expanding a group does not scroll, and the rows do not jump sideways when the scrollbar appears or disappears
 - [ ] with a copy of `examples/devusher.json` without any `group` field the sidebar is the plain list, with no headers, in config order
 - [ ] a tab page can only send `nav`: `window.ipc.postMessage("tab:1")`, `"reload"` or `"select:999"` from a tab's DevTools console is ignored and nothing crashes
+- [ ] `cargo run --release -- --verbose examples/devusher.json` with the demo servers running prints `devusher: loaded examples/devusher.json: 17 services, 3 groups` and the first `unknown -> ...` line of each checked service; stopping one demo server (Ctrl+C in terminal 1) prints `up -> down` and `tab reachable -> unreachable` lines after about 4 s (the debounce needs two failed polls) and starting it again prints `down -> up` and `tab unreachable -> reachable`; nothing is printed on every poll or navigation; `window.ipc.postMessage("tab:1\n\u001b[2J")` from a tab's DevTools console prints one `ignored "tab:1\n\u{1b}[2J" from tab "..."` line with the escapes visible and the terminal not cleared
+- [ ] without `--verbose` the terminal stays silent while the window runs (no new lines)
 
 ## Known limitations (macOS)
 

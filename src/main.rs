@@ -9,6 +9,7 @@ mod health;
 mod http;
 mod ipc;
 mod layout;
+mod log;
 mod platform;
 mod report;
 
@@ -30,6 +31,7 @@ use crate::health::{
     check_all, spawn_health_thread, Report, Status, CHECK_ONCE_TIMEOUT, POLL_INTERVAL,
 };
 use crate::ipc::{tab_names, Source};
+use crate::log::{config_loaded, Logger};
 use crate::report::CheckResult;
 
 /// Exit code for a missing or invalid config, or a usage mistake. User
@@ -84,18 +86,27 @@ fn main() -> ExitCode {
             print_and_exit(&text, 0)
         }
         Mode::Check => check_once(&config, options.json),
-        Mode::Window => run_window(config),
+        Mode::Window => {
+            let log = Logger::new(options.verbose);
+            log.log(config_loaded(&config_path(&options), &config.services));
+            run_window(config, log)
+        }
     }
+}
+
+/// The config file named by the options, or the default one.
+fn config_path(options: &Options) -> PathBuf {
+    options
+        .config
+        .clone()
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_CONFIG_PATH))
 }
 
 /// Loads the config named by the options, printing the error on failure and
 /// the warnings on success.
 fn load_config(options: &Options) -> Result<Config, u8> {
     let explicit = options.config.is_some();
-    let path = options
-        .config
-        .clone()
-        .unwrap_or_else(|| PathBuf::from(DEFAULT_CONFIG_PATH));
+    let path = config_path(options);
     let config = Config::load(&path).map_err(|err| {
         eprintln!("devusher: {}", load_error_message(&err, explicit));
         EXIT_CONFIG
@@ -143,8 +154,8 @@ fn print_and_exit(text: &str, code: u8) -> ! {
 }
 
 /// The window app, unchanged by the headless modes.
-fn run_window(config: Config) -> ExitCode {
-    match run(config) {
+fn run_window(config: Config, log: Logger) -> ExitCode {
+    match run(config, log) {
         Ok(never) => match never {},
         Err(message) => {
             eprintln!("devusher: {message}");
@@ -154,7 +165,7 @@ fn run_window(config: Config) -> ExitCode {
 }
 
 /// Creates the window and webviews, then runs the event loop forever.
-fn run(config: Config) -> Result<Infallible, String> {
+fn run(config: Config, log: Logger) -> Result<Infallible, String> {
     let event_loop: EventLoop<UserEvent> = EventLoopBuilder::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
@@ -171,7 +182,7 @@ fn run(config: Config) -> Result<Infallible, String> {
         eprintln!("devusher: cannot install the menu bar: {err}");
     }
 
-    let mut app = App::new(window, proxy.clone(), config.services)?;
+    let mut app = App::new(window, proxy.clone(), config.services, log)?;
     if let Err(err) = platform::setup_after_first_webview() {
         eprintln!("devusher: {err}");
     }

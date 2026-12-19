@@ -16,6 +16,15 @@ fn service(name: &str, url: Option<&str>) -> Service {
     }
 }
 
+/// More services than any tab list below names: only the `select:<i>` reason
+/// depends on it, never the action.
+const SERVICES: usize = 6;
+
+/// What `decide` does, without the reason it gives for ignoring a message.
+fn action(text: &str, source: Source, active: Option<usize>, tabs: &[usize]) -> Option<Action> {
+    decide(text, source, active, tabs, SERVICES).ok()
+}
+
 #[test]
 fn parses_every_accepted_message() {
     assert_eq!(parse_message("ready"), Some(Message::Ready));
@@ -145,23 +154,23 @@ fn tab_k_and_select_use_the_sidebar_order_and_config_indices() {
     for (k, index) in expected {
         for source in [Source::Menu, Source::Sidebar, Source::Toolbar] {
             assert_eq!(
-                decide(&format!("tab:{k}"), source, None, &tabs),
+                action(&format!("tab:{k}"), source, None, &tabs),
                 Some(Action::SelectService(index)),
                 "tab:{k} from {source:?}"
             );
         }
     }
-    assert_eq!(decide("tab:5", Source::Menu, Some(0), &tabs), None);
+    assert_eq!(action("tab:5", Source::Menu, Some(0), &tabs), None);
     // `select:<i>` still names a config index, whatever its position.
     for index in [0, 2, 3, 4] {
         assert_eq!(
-            decide(&format!("select:{index}"), Source::Sidebar, None, &tabs),
+            action(&format!("select:{index}"), Source::Sidebar, None, &tabs),
             Some(Action::SelectService(index))
         );
     }
     for index in [1, 5, 6] {
         assert_eq!(
-            decide(&format!("select:{index}"), Source::Sidebar, None, &tabs),
+            action(&format!("select:{index}"), Source::Sidebar, None, &tabs),
             None
         );
     }
@@ -171,56 +180,56 @@ fn tab_k_and_select_use_the_sidebar_order_and_config_indices() {
 fn ready_and_select_only_come_from_the_sidebar() {
     let tabs = [0, 2];
     assert_eq!(
-        decide("ready", Source::Sidebar, None, &tabs),
+        action("ready", Source::Sidebar, None, &tabs),
         Some(Action::SendState)
     );
-    assert_eq!(decide("ready", Source::Tab(0), Some(0), &tabs), None);
+    assert_eq!(action("ready", Source::Tab(0), Some(0), &tabs), None);
     assert_eq!(
-        decide("select:2", Source::Sidebar, Some(0), &tabs),
+        action("select:2", Source::Sidebar, Some(0), &tabs),
         Some(Action::SelectService(2))
     );
-    assert_eq!(decide("select:2", Source::Tab(0), Some(0), &tabs), None);
+    assert_eq!(action("select:2", Source::Tab(0), Some(0), &tabs), None);
 }
 
 #[test]
 fn select_needs_an_existing_service_with_a_tab() {
     let tabs = [0, 2];
-    assert_eq!(decide("select:1", Source::Sidebar, Some(0), &tabs), None);
-    assert_eq!(decide("select:3", Source::Sidebar, Some(0), &tabs), None);
-    assert_eq!(decide("select:999", Source::Sidebar, Some(0), &tabs), None);
+    assert_eq!(action("select:1", Source::Sidebar, Some(0), &tabs), None);
+    assert_eq!(action("select:3", Source::Sidebar, Some(0), &tabs), None);
+    assert_eq!(action("select:999", Source::Sidebar, Some(0), &tabs), None);
 }
 
 #[test]
 fn tab_k_selects_the_kth_service_that_has_a_tab() {
     let tabs = [0, 2, 5];
     assert_eq!(
-        decide("tab:1", Source::Sidebar, None, &tabs),
+        action("tab:1", Source::Sidebar, None, &tabs),
         Some(Action::SelectService(0))
     );
     assert_eq!(
-        decide("tab:2", Source::Menu, Some(0), &tabs),
+        action("tab:2", Source::Menu, Some(0), &tabs),
         Some(Action::SelectService(2))
     );
     assert_eq!(
-        decide("tab:3", Source::Sidebar, Some(0), &tabs),
+        action("tab:3", Source::Sidebar, Some(0), &tabs),
         Some(Action::SelectService(5))
     );
-    assert_eq!(decide("tab:4", Source::Sidebar, Some(0), &tabs), None);
-    assert_eq!(decide("tab:9", Source::Menu, Some(0), &tabs), None);
+    assert_eq!(action("tab:4", Source::Sidebar, Some(0), &tabs), None);
+    assert_eq!(action("tab:9", Source::Menu, Some(0), &tabs), None);
 }
 
 #[test]
 fn tab_k_with_no_tabs_is_ignored() {
-    assert_eq!(decide("tab:1", Source::Sidebar, None, &[]), None);
+    assert_eq!(action("tab:1", Source::Sidebar, None, &[]), None);
 }
 
 #[test]
 fn a_hidden_tab_cannot_steer_the_ui() {
     let tabs = [0, 1];
-    assert_eq!(decide("tab:2", Source::Tab(0), Some(1), &tabs), None);
-    assert_eq!(decide("reload", Source::Tab(0), Some(1), &tabs), None);
-    assert_eq!(decide("devtools", Source::Tab(0), Some(1), &tabs), None);
-    assert_eq!(decide("reload", Source::Tab(0), None, &tabs), None);
+    assert_eq!(action("tab:2", Source::Tab(0), Some(1), &tabs), None);
+    assert_eq!(action("reload", Source::Tab(0), Some(1), &tabs), None);
+    assert_eq!(action("devtools", Source::Tab(0), Some(1), &tabs), None);
+    assert_eq!(action("reload", Source::Tab(0), None, &tabs), None);
 }
 
 #[test]
@@ -231,7 +240,7 @@ fn a_tab_can_only_send_nav_even_while_active() {
     ] {
         for active in [Some(0), Some(1), None] {
             assert_eq!(
-                decide(text, Source::Tab(0), active, &tabs),
+                action(text, Source::Tab(0), active, &tabs),
                 None,
                 "{text:?} with active {active:?}"
             );
@@ -243,22 +252,22 @@ fn a_tab_can_only_send_nav_even_while_active() {
 fn reload_and_devtools_need_an_active_tab() {
     let tabs = [0];
     assert_eq!(
-        decide("reload", Source::Menu, Some(0), &tabs),
+        action("reload", Source::Menu, Some(0), &tabs),
         Some(Action::ReloadActive)
     );
     assert_eq!(
-        decide("devtools", Source::Sidebar, Some(0), &tabs),
+        action("devtools", Source::Sidebar, Some(0), &tabs),
         Some(Action::DevToolsActive)
     );
-    assert_eq!(decide("reload", Source::Sidebar, None, &tabs), None);
-    assert_eq!(decide("devtools", Source::Sidebar, None, &tabs), None);
+    assert_eq!(action("reload", Source::Sidebar, None, &tabs), None);
+    assert_eq!(action("devtools", Source::Sidebar, None, &tabs), None);
 }
 
 #[test]
 fn decide_ignores_garbage() {
     let tabs = [0];
-    assert_eq!(decide("select:999", Source::Sidebar, Some(0), &tabs), None);
-    assert_eq!(decide("rm -rf /", Source::Sidebar, Some(0), &tabs), None);
+    assert_eq!(action("select:999", Source::Sidebar, Some(0), &tabs), None);
+    assert_eq!(action("rm -rf /", Source::Sidebar, Some(0), &tabs), None);
 }
 
 fn sidebar(services: &[Service]) -> serde_json::Value {
@@ -390,21 +399,21 @@ fn nav_comes_from_any_tab_and_names_the_sender() {
     assert_eq!(parse_message("nav"), Some(Message::Nav));
     assert_eq!(parse_message("nav:http://x"), None);
     assert_eq!(
-        decide("nav", Source::Tab(1), Some(1), &tabs),
+        action("nav", Source::Tab(1), Some(1), &tabs),
         Some(Action::PageLoaded(1))
     );
     // A hidden tab may report that it loaded (no data, no UI change).
     assert_eq!(
-        decide("nav", Source::Tab(0), Some(1), &tabs),
+        action("nav", Source::Tab(0), Some(1), &tabs),
         Some(Action::PageLoaded(0))
     );
     assert_eq!(
-        decide("nav", Source::Tab(0), None, &tabs),
+        action("nav", Source::Tab(0), None, &tabs),
         Some(Action::PageLoaded(0))
     );
-    assert_eq!(decide("nav", Source::Sidebar, Some(1), &tabs), None);
-    assert_eq!(decide("nav", Source::Toolbar, Some(1), &tabs), None);
-    assert_eq!(decide("nav", Source::Menu, Some(1), &tabs), None);
+    assert_eq!(action("nav", Source::Sidebar, Some(1), &tabs), None);
+    assert_eq!(action("nav", Source::Toolbar, Some(1), &tabs), None);
+    assert_eq!(action("nav", Source::Menu, Some(1), &tabs), None);
 }
 
 #[test]
@@ -421,12 +430,12 @@ fn back_and_forward_come_from_the_toolbar_the_sidebar_and_the_menu() {
     let tabs = [0, 1];
     for source in [Source::Toolbar, Source::Sidebar, Source::Menu] {
         assert_eq!(
-            decide("back", source, Some(1), &tabs),
+            action("back", source, Some(1), &tabs),
             Some(Action::BackActive),
             "{source:?}"
         );
         assert_eq!(
-            decide("forward", source, Some(1), &tabs),
+            action("forward", source, Some(1), &tabs),
             Some(Action::ForwardActive),
             "{source:?}"
         );
@@ -437,18 +446,18 @@ fn back_and_forward_come_from_the_toolbar_the_sidebar_and_the_menu() {
 fn a_tab_cannot_go_back_or_forward() {
     let tabs = [0, 1];
     for active in [Some(0), Some(1)] {
-        assert_eq!(decide("back", Source::Tab(0), active, &tabs), None);
-        assert_eq!(decide("forward", Source::Tab(0), active, &tabs), None);
+        assert_eq!(action("back", Source::Tab(0), active, &tabs), None);
+        assert_eq!(action("forward", Source::Tab(0), active, &tabs), None);
     }
 }
 
 #[test]
 fn back_and_forward_need_an_active_tab() {
     for source in [Source::Toolbar, Source::Sidebar] {
-        assert_eq!(decide("back", source, None, &[]), None);
-        assert_eq!(decide("forward", source, None, &[]), None);
+        assert_eq!(action("back", source, None, &[]), None);
+        assert_eq!(action("forward", source, None, &[]), None);
     }
-    assert_eq!(decide("back", Source::Tab(0), None, &[0]), None);
+    assert_eq!(action("back", Source::Tab(0), None, &[0]), None);
 }
 
 #[test]
@@ -573,28 +582,28 @@ fn the_length_cap_counts_decoded_bytes_not_escapes() {
 fn the_toolbar_can_say_ready_reload_and_open_devtools_but_not_select() {
     let tabs = [0, 1];
     assert_eq!(
-        decide("ready", Source::Toolbar, Some(0), &tabs),
+        action("ready", Source::Toolbar, Some(0), &tabs),
         Some(Action::SendState)
     );
     assert_eq!(
-        decide("reload", Source::Toolbar, Some(0), &tabs),
+        action("reload", Source::Toolbar, Some(0), &tabs),
         Some(Action::ReloadActive)
     );
     assert_eq!(
-        decide("devtools", Source::Toolbar, Some(0), &tabs),
+        action("devtools", Source::Toolbar, Some(0), &tabs),
         Some(Action::DevToolsActive)
     );
     assert_eq!(
-        decide("tab:2", Source::Toolbar, Some(0), &tabs),
+        action("tab:2", Source::Toolbar, Some(0), &tabs),
         Some(Action::SelectService(1))
     );
-    assert_eq!(decide("select:1", Source::Toolbar, Some(0), &tabs), None);
+    assert_eq!(action("select:1", Source::Toolbar, Some(0), &tabs), None);
 }
 
 #[test]
 fn the_menu_sends_shortcuts_but_not_page_messages() {
     let tabs = [0, 2];
-    let menu = |text| decide(text, Source::Menu, Some(0), &tabs);
+    let menu = |text| action(text, Source::Menu, Some(0), &tabs);
     assert_eq!(menu("tab:2"), Some(Action::SelectService(2)));
     assert_eq!(menu("tab:3"), None);
     assert_eq!(menu("reload"), Some(Action::ReloadActive));
@@ -607,10 +616,10 @@ fn the_menu_sends_shortcuts_but_not_page_messages() {
     // Predefined items (Copy, Quit, ...) have numeric ids: ignored.
     assert_eq!(menu("7"), None);
     assert_eq!(
-        decide("tab:1", Source::Menu, None, &tabs),
+        action("tab:1", Source::Menu, None, &tabs),
         Some(Action::SelectService(0))
     );
-    assert_eq!(decide("reload", Source::Menu, None, &tabs), None);
+    assert_eq!(action("reload", Source::Menu, None, &tabs), None);
 }
 
 #[test]
@@ -734,4 +743,188 @@ fn host_to_sidebar_scripts() {
     assert_eq!(set_status_script(&[]), "window.setStatus([])");
     assert_eq!(set_active_script(Some(3)), "window.setActive(3)");
     assert_eq!(set_active_script(None), "window.setActive(-1)");
+}
+
+/// Config indices 0 and 2 have a tab, 1 does not; there are 3 services.
+fn why(text: &str, source: Source, active: Option<usize>) -> Result<Action, Ignored> {
+    decide(text, source, active, &[0, 2], 3)
+}
+
+#[test]
+fn malformed_messages_say_so() {
+    for text in [
+        "",
+        "Ready",
+        "ready\n",
+        "select:01",
+        "tab:0",
+        "eval:alert(1)",
+        "7",
+    ] {
+        for source in [
+            Source::Sidebar,
+            Source::Toolbar,
+            Source::Menu,
+            Source::Tab(0),
+        ] {
+            assert_eq!(
+                why(text, source, Some(0)),
+                Err(Ignored::Malformed),
+                "{text:?} from {source:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn messages_over_the_byte_limit_are_too_long() {
+    let at_limit = "a".repeat(MAX_MESSAGE_BYTES);
+    assert_eq!(
+        why(&at_limit, Source::Sidebar, None),
+        Err(Ignored::Malformed)
+    );
+    let over = "a".repeat(MAX_MESSAGE_BYTES + 1);
+    assert_eq!(why(&over, Source::Sidebar, None), Err(Ignored::TooLong));
+    let padded = format!("ready{}", " ".repeat(MAX_MESSAGE_BYTES));
+    assert_eq!(why(&padded, Source::Tab(0), None), Err(Ignored::TooLong));
+    assert_eq!(
+        MAX_MESSAGE_BYTES, 64,
+        "Ignored::TooLong's reason names the limit"
+    );
+}
+
+#[test]
+fn select_past_the_last_service_is_out_of_range() {
+    for text in ["select:3", "select:4", "select:999999"] {
+        assert_eq!(
+            why(text, Source::Sidebar, Some(0)),
+            Err(Ignored::SelectOutOfRange),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn select_of_a_service_without_a_tab_says_so() {
+    assert_eq!(
+        why("select:1", Source::Sidebar, Some(0)),
+        Err(Ignored::SelectWithoutTab)
+    );
+    assert_eq!(
+        why("select:2", Source::Sidebar, Some(0)),
+        Ok(Action::SelectService(2))
+    );
+}
+
+#[test]
+fn tab_k_past_the_last_tab_is_out_of_range() {
+    for source in [Source::Sidebar, Source::Toolbar, Source::Menu] {
+        assert_eq!(
+            why("tab:2", source, None),
+            Ok(Action::SelectService(2)),
+            "{source:?}"
+        );
+        for text in ["tab:3", "tab:9"] {
+            assert_eq!(
+                why(text, source, None),
+                Err(Ignored::TabOutOfRange),
+                "{text} from {source:?}"
+            );
+        }
+    }
+    assert_eq!(
+        decide("tab:1", Source::Menu, None, &[], 0),
+        Err(Ignored::TabOutOfRange)
+    );
+}
+
+#[test]
+fn a_tab_sending_anything_but_nav_says_so() {
+    for text in [
+        "ready", "select:0", "select:1", "select:9", "tab:1", "tab:9", "reload", "devtools",
+        "back", "forward",
+    ] {
+        for active in [Some(0), Some(2), None] {
+            assert_eq!(
+                why(text, Source::Tab(0), active),
+                Err(Ignored::TabNotNav),
+                "{text:?} with active {active:?}"
+            );
+        }
+    }
+    assert_eq!(why("nav", Source::Tab(2), None), Ok(Action::PageLoaded(2)));
+}
+
+#[test]
+fn valid_messages_from_the_wrong_sender_say_so() {
+    for (text, source) in [
+        ("ready", Source::Menu),
+        ("select:0", Source::Toolbar),
+        ("select:0", Source::Menu),
+        ("select:9", Source::Menu),
+        ("nav", Source::Sidebar),
+        ("nav", Source::Toolbar),
+        ("nav", Source::Menu),
+    ] {
+        assert_eq!(
+            why(text, source, Some(0)),
+            Err(Ignored::WrongSender),
+            "{text:?} from {source:?}"
+        );
+    }
+}
+
+#[test]
+fn active_tab_commands_without_one_say_so() {
+    for text in ["reload", "devtools", "back", "forward"] {
+        for source in [Source::Sidebar, Source::Toolbar, Source::Menu] {
+            assert_eq!(
+                why(text, source, None),
+                Err(Ignored::NoActiveTab),
+                "{text:?} from {source:?}"
+            );
+            assert!(
+                why(text, source, Some(0)).is_ok(),
+                "{text:?} from {source:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_reason_is_one_short_line() {
+    for ignored in [
+        Ignored::TooLong,
+        Ignored::Malformed,
+        Ignored::TabNotNav,
+        Ignored::WrongSender,
+        Ignored::SelectOutOfRange,
+        Ignored::SelectWithoutTab,
+        Ignored::TabOutOfRange,
+        Ignored::NoActiveTab,
+    ] {
+        let reason = ignored.reason();
+        assert!(
+            !reason.is_empty() && reason.len() < 40,
+            "{ignored:?}: {reason}"
+        );
+        assert!(!reason.contains('\n'), "{ignored:?}");
+    }
+}
+
+#[test]
+fn the_service_count_never_changes_the_action() {
+    let tabs = [0, 2];
+    for text in [
+        "select:0", "select:1", "select:2", "select:3", "tab:1", "tab:3",
+    ] {
+        let reference = decide(text, Source::Sidebar, Some(0), &tabs, 3).ok();
+        for count in [0, 1, 3, 100] {
+            assert_eq!(
+                decide(text, Source::Sidebar, Some(0), &tabs, count).ok(),
+                reference,
+                "{text} with {count} services"
+            );
+        }
+    }
 }

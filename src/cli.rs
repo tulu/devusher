@@ -23,6 +23,9 @@ pub struct Options {
     pub mode: Mode,
     /// Print JSON instead of text. Only set together with `List` or `Check`.
     pub json: bool,
+    /// `-v` / `--verbose`: diagnostics on stderr. Only the window logs; `List`
+    /// and `Check` accept it and ignore it.
+    pub verbose: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +93,7 @@ Options:
       --list           print the configured services and exit (no network)
       --check          check every service once, print the results and exit
       --json           with --list or --check: print JSON instead of text
+  -v, --verbose        window: log health changes and ignored messages to stderr
   -h, --help           print this help and exit
   -V, --version        print the version and exit
 
@@ -117,6 +121,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Command, CliError> 
     let mut list = false;
     let mut check = false;
     let mut json = false;
+    let mut verbose = false;
 
     while let Some(arg) = args.next() {
         if !arg.as_encoded_bytes().starts_with(b"-") {
@@ -138,6 +143,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Command, CliError> 
             Some("--list") => list = true,
             Some("--check") => check = true,
             Some("--json") => json = true,
+            Some("-v" | "--verbose") => verbose = true,
             Some(option @ ("-c" | "--config")) => match args.next() {
                 Some(value) if !value.as_encoded_bytes().starts_with(b"-") => {
                     set_config(&mut config, value)?;
@@ -155,7 +161,12 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Command, CliError> 
         (false, false) if json => return Err(CliError::JsonWithoutMode),
         (false, false) => Mode::Window,
     };
-    Ok(Command::Run(Options { config, mode, json }))
+    Ok(Command::Run(Options {
+        config,
+        mode,
+        json,
+        verbose,
+    }))
 }
 
 fn set_config(config: &mut Option<PathBuf>, value: OsString) -> Result<(), CliError> {
