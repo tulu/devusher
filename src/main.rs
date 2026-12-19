@@ -5,6 +5,7 @@ mod app;
 mod cli;
 mod config;
 mod health;
+mod http;
 mod ipc;
 mod layout;
 mod platform;
@@ -24,7 +25,9 @@ use tao::window::WindowBuilder;
 use crate::app::App;
 use crate::cli::{Command, Mode, Options};
 use crate::config::{load_error_message, Config, DEFAULT_CONFIG_PATH};
-use crate::health::{check_all, spawn_health_thread, Status, CHECK_ONCE_TIMEOUT, POLL_INTERVAL};
+use crate::health::{
+    check_all, spawn_health_thread, Report, Status, CHECK_ONCE_TIMEOUT, POLL_INTERVAL,
+};
 use crate::ipc::{tab_services, Source};
 use crate::report::CheckResult;
 
@@ -45,7 +48,8 @@ const URL_SYNC_INTERVAL: Duration = Duration::from_millis(300);
 
 /// Events sent to the main thread. All webview work happens there.
 pub enum UserEvent {
-    Health(Vec<Status>),
+    /// Sidebar dots and tab reachability, one entry per service each.
+    Health(Report),
     Ipc(Source, String),
     /// Address reported by the tab of this service index, already decoded.
     Url(usize, String),
@@ -53,7 +57,7 @@ pub enum UserEvent {
 
 fn main() -> ExitCode {
     // Everything up to `run` must work without a display: no tao, wry or
-    // `platform::*` calls.
+    // `platform::*` calls, except `platform::connect_unix` (Docker checks).
     let options = match cli::parse(std::env::args_os().skip(1)) {
         Ok(Command::Help) => print_and_exit(&cli::help_text(), 0),
         Ok(Command::Version) => print_and_exit(&cli::version_text(), 0),
@@ -83,23 +87,28 @@ fn main() -> ExitCode {
     }
 }
 
-/// Loads the config named by the options, printing the error on failure.
+/// Loads the config named by the options, printing the error on failure and
+/// the warnings on success.
 fn load_config(options: &Options) -> Result<Config, u8> {
     let explicit = options.config.is_some();
     let path = options
         .config
         .clone()
         .unwrap_or_else(|| PathBuf::from(DEFAULT_CONFIG_PATH));
-    Config::load(&path).map_err(|err| {
+    let config = Config::load(&path).map_err(|err| {
         eprintln!("devusher: {}", load_error_message(&err, explicit));
         EXIT_CONFIG
-    })
+    })?;
+    for warning in &config.warnings {
+        eprintln!("devusher: warning: {warning}");
+    }
+    Ok(config)
 }
 
 /// `--check`: every service once, in parallel, then exit with 3 if any is down.
 fn check_once(config: &Config, json: bool) -> ExitCode {
-    let targets: Vec<_> = config.services.iter().map(|s| s.health.clone()).collect();
-    let statuses = check_all(&targets, CHECK_ONCE_TIMEOUT);
+    let checks: Vec<_> = config.services.iter().map(|s| s.health.clone()).collect();
+    let statuses = check_all(&checks, CHECK_ONCE_TIMEOUT);
     let results: Vec<CheckResult> = config
         .services
         .iter()
@@ -172,8 +181,8 @@ fn run(config: Config) -> Result<Infallible, String> {
     app.select_initial();
 
     let health_proxy = proxy;
-    spawn_health_thread(app.health_targets(), POLL_INTERVAL, move |statuses| {
-        health_proxy.send_event(UserEvent::Health(statuses)).is_ok()
+    spawn_health_thread(app.health_checks(), POLL_INTERVAL, move |report| {
+        health_proxy.send_event(UserEvent::Health(report)).is_ok()
     });
 
     let mut next_url_sync = Instant::now() + URL_SYNC_INTERVAL;
@@ -202,7 +211,7 @@ fn run(config: Config) -> Result<Infallible, String> {
                 event: WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. },
                 ..
             } => app.relayout(),
-            Event::UserEvent(UserEvent::Health(statuses)) => app.set_statuses(statuses),
+            Event::UserEvent(UserEvent::Health(report)) => app.set_statuses(report),
             Event::UserEvent(UserEvent::Ipc(source, text)) => app.handle_ipc(source, &text),
             Event::UserEvent(UserEvent::Url(index, url)) => app.apply_url(index, url),
             _ => {}

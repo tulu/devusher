@@ -1,5 +1,6 @@
 use super::*;
 use crate::config::Config;
+use crate::health::Target;
 use serde_json::{json, Value};
 
 fn services(json: &str) -> Vec<Service> {
@@ -99,7 +100,7 @@ fn list_json_keeps_the_documented_field_order() {
     assert!(text.ends_with("]\n"));
 }
 
-fn check_results(targets: &[Target]) -> Vec<CheckResult<'_>> {
+fn check_results(targets: &[Check]) -> Vec<CheckResult<'_>> {
     vec![
         CheckResult {
             name: "Web",
@@ -119,9 +120,13 @@ fn check_results(targets: &[Target]) -> Vec<CheckResult<'_>> {
     ]
 }
 
+fn tcp(host: &str, port: u16) -> Check {
+    Check::Tcp(Target::new(host, port))
+}
+
 #[test]
 fn check_text_aligns_columns_and_shows_a_dash_without_target() {
-    let targets = [Target::new("localhost", 3000), Target::new("::1", 5432)];
+    let targets = [tcp("localhost", 3000), tcp("::1", 5432)];
     assert_eq!(
         check_text(&check_results(&targets)),
         "\
@@ -134,7 +139,7 @@ unknown  Console   -
 
 #[test]
 fn check_json_shape_with_null_target() {
-    let targets = [Target::new("localhost", 3000), Target::new("::1", 5432)];
+    let targets = [tcp("localhost", 3000), tcp("::1", 5432)];
     let value: Value = serde_json::from_str(&check_json(&check_results(&targets))).unwrap();
     assert_eq!(
         value,
@@ -164,6 +169,107 @@ fn json_escapes_quotes_backslashes_and_keeps_unicode() {
     assert!(text.contains(r#""Tab\t\"quoted\" ✓""#), "{text}");
     let value: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(value[0]["name"], "Tab\t\"quoted\" ✓");
+}
+
+fn checked_kinds() -> Vec<Service> {
+    services(
+        r#"{
+          "services": [
+            { "name": "Web", "url": "http://localhost:3000", "check": "http", "path": "/health" },
+            { "name": "Secure", "url": "https://localhost:8443", "check": "http" },
+            { "name": "Worker", "check": "docker", "container": "worker-1" },
+            { "name": "Admin", "url": "http://localhost:8080", "check": "docker", "container": "admin" },
+            { "name": "Db", "tcp": 5432 },
+            { "name": "Off", "url": "http://localhost:4000", "check": "none" }
+          ]
+        }"#,
+    )
+}
+
+#[test]
+fn list_shows_the_check_actually_used() {
+    let services = checked_kinds();
+    let kinds: Vec<&str> = services.iter().map(check_kind).collect();
+    // The https:// service falls back to tcp.
+    assert_eq!(kinds, ["http", "tcp", "docker", "docker", "tcp", "none"]);
+    assert_eq!(
+        list_text(&services),
+        "\
+Web     http://localhost:3000   http    tab
+Secure  https://localhost:8443  tcp     tab
+Worker  -                       docker  no tab
+Admin   http://localhost:8080   docker  tab
+Db      tcp 5432                tcp     no tab
+Off     http://localhost:4000   none    tab
+"
+    );
+}
+
+#[test]
+fn list_json_adds_no_field_for_the_new_kinds() {
+    let value: Value = serde_json::from_str(&list_json(&checked_kinds())).unwrap();
+    assert_eq!(
+        value,
+        json!([
+            { "name": "Web", "url": "http://localhost:3000", "tcp": null,
+              "check": "http", "has_tab": true },
+            { "name": "Secure", "url": "https://localhost:8443", "tcp": null,
+              "check": "tcp", "has_tab": true },
+            { "name": "Worker", "url": null, "tcp": null,
+              "check": "docker", "has_tab": false },
+            { "name": "Admin", "url": "http://localhost:8080", "tcp": null,
+              "check": "docker", "has_tab": true },
+            { "name": "Db", "url": null, "tcp": 5432,
+              "check": "tcp", "has_tab": false },
+            { "name": "Off", "url": "http://localhost:4000", "tcp": null,
+              "check": "none", "has_tab": true }
+        ])
+    );
+}
+
+#[test]
+fn check_output_describes_every_kind_of_target() {
+    let services = checked_kinds();
+    let statuses = [
+        Status::Up,
+        Status::Down,
+        Status::Down,
+        Status::Up,
+        Status::Up,
+        Status::Unknown,
+    ];
+    let results: Vec<CheckResult> = services
+        .iter()
+        .zip(statuses)
+        .map(|(service, status)| CheckResult {
+            name: &service.name,
+            status,
+            target: service.health.as_ref(),
+        })
+        .collect();
+    assert_eq!(
+        check_text(&results),
+        "\
+up       Web     http://localhost:3000/health
+down     Secure  localhost:8443
+down     Worker  docker:worker-1
+up       Admin   docker:admin
+up       Db      localhost:5432
+unknown  Off     -
+"
+    );
+    let value: Value = serde_json::from_str(&check_json(&results)).unwrap();
+    assert_eq!(
+        value,
+        json!([
+            { "name": "Web", "status": "up", "target": "http://localhost:3000/health" },
+            { "name": "Secure", "status": "down", "target": "localhost:8443" },
+            { "name": "Worker", "status": "down", "target": "docker:worker-1" },
+            { "name": "Admin", "status": "up", "target": "docker:admin" },
+            { "name": "Db", "status": "up", "target": "localhost:5432" },
+            { "name": "Off", "status": "unknown", "target": null }
+        ])
+    );
 }
 
 #[test]

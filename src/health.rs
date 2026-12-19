@@ -1,13 +1,19 @@
-//! Health checks: URL-to-address parsing, TCP probing and the polling thread.
+//! Health checks: URL-to-address parsing, the three kinds of check (TCP
+//! connect, HTTP `GET`, Docker container state) and the polling thread.
 //!
-//! v0 only knows TCP connects (300 ms timeout, every 2 s). A service that was
-//! up is reported down after two failed polls in a row. No async runtime:
-//! plain threads and `std::net`.
+//! Every service is checked every 2 s, each on its own thread, so a slow
+//! check never delays the others. A service that was up is reported down
+//! after two failed polls in a row. No async runtime: plain threads, `std::net`
+//! and the unix socket from `platform`.
 
 use std::fmt;
 use std::net::{Ipv6Addr, TcpStream, ToSocketAddrs};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use crate::http;
 
 /// How long a single TCP connect attempt may take.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_millis(300);
@@ -16,6 +22,10 @@ pub const POLL_INTERVAL: Duration = Duration::from_secs(2);
 /// Connect timeout for `devusher --check`, which checks once and has no
 /// second chance, so it waits longer than the polling thread.
 pub const CHECK_ONCE_TIMEOUT: Duration = Duration::from_secs(1);
+/// Timeout of an HTTP check without `timeout_ms`.
+pub const DEFAULT_HTTP_TIMEOUT: Duration = Duration::from_millis(2000);
+/// Timeout of a Docker check (connect, request and response).
+pub const DOCKER_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Result of a health check, as shown by the sidebar dot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +34,42 @@ pub enum Status {
     Down,
     /// No check is configured for this service (grey dot).
     Unknown,
+}
+
+/// The result of one check of one service.
+///
+/// `health` drives the sidebar dot and `--check`. `reachable` drives the tab
+/// (the "not loaded" page, loading when the service comes back, reload): an
+/// HTTP server answering 503 is unhealthy but its page can still be shown.
+/// Both are equal except for HTTP checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Outcome {
+    pub health: Status,
+    pub reachable: Status,
+}
+
+impl Outcome {
+    /// An outcome whose health and reachability are both `status`.
+    pub fn same(status: Status) -> Outcome {
+        Outcome {
+            health: status,
+            reachable: status,
+        }
+    }
+
+    /// Both up when `up`, both down otherwise.
+    fn from_up(up: bool) -> Outcome {
+        Outcome::same(if up { Status::Up } else { Status::Down })
+    }
+}
+
+/// What the health thread reports: one entry per service, in config order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    /// Debounced health, for the sidebar dots.
+    pub dots: Vec<Status>,
+    /// Debounced reachability, for the tabs.
+    pub reach: Vec<Status>,
 }
 
 impl Status {
@@ -61,6 +107,46 @@ impl fmt::Display for Target {
             write!(f, "[{}]:{}", self.host, self.port)
         } else {
             write!(f, "{}:{}", self.host, self.port)
+        }
+    }
+}
+
+/// What the health thread does for one service.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Check {
+    /// Up when a TCP connect succeeds.
+    Tcp(Target),
+    /// Up when `GET path` answers with a status below 500 within `timeout`.
+    /// `path` is the request target, ready to send.
+    Http {
+        target: Target,
+        path: String,
+        timeout: Duration,
+    },
+    /// Up when the container is running (and healthy, if it has a
+    /// healthcheck), asked to the Docker daemon.
+    Docker { container: String },
+}
+
+impl Check {
+    /// The name used by `--list` and in the config: `tcp`, `http` or `docker`.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Check::Tcp(_) => "tcp",
+            Check::Http { .. } => "http",
+            Check::Docker { .. } => "docker",
+        }
+    }
+}
+
+/// What was checked, as shown by `--check`: `host:port`,
+/// `http://host:port/path` or `docker:<container>`.
+impl fmt::Display for Check {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Check::Tcp(target) => write!(f, "{target}"),
+            Check::Http { target, path, .. } => write!(f, "http://{target}{path}"),
+            Check::Docker { container } => write!(f, "docker:{container}"),
         }
     }
 }
@@ -144,6 +230,38 @@ pub fn parse_url_address(url: &str) -> Result<Target, UrlError> {
     Ok(Target::new(host.to_ascii_lowercase(), port))
 }
 
+/// Whether `url` starts with `https://` (any case).
+pub fn is_https_url(url: &str) -> bool {
+    strip_prefix_ignore_case(url, "https://").is_some()
+}
+
+/// The request target of an HTTP check: `path` when given, otherwise the path
+/// and query of `url` (`/` when it has none). The fragment is dropped and
+/// bytes outside visible ASCII are percent-encoded.
+pub fn request_target(url: &str, path: Option<&str>) -> String {
+    let raw = match path {
+        Some(path) => path,
+        None => {
+            let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+            let start = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+            &rest[start..]
+        }
+    };
+    let raw = raw.split('#').next().unwrap_or_default();
+    let mut target = String::with_capacity(raw.len() + 1);
+    if !raw.starts_with('/') {
+        target.push('/');
+    }
+    for byte in raw.bytes() {
+        if byte.is_ascii_graphic() {
+            target.push(char::from(byte));
+        } else {
+            target.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    target
+}
+
 fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
     let head = text.get(..prefix.len())?;
     if head.eq_ignore_ascii_case(prefix) {
@@ -188,22 +306,139 @@ pub fn check_tcp(target: &Target, timeout: Duration) -> bool {
         .any(|addr| TcpStream::connect_timeout(&addr, timeout).is_ok())
 }
 
-/// Checks one service: `None` means "no check configured".
-pub fn check_service(target: Option<&Target>, timeout: Duration) -> Status {
-    match target {
-        None => Status::Unknown,
-        Some(target) if check_tcp(target, timeout) => Status::Up,
-        Some(_) => Status::Down,
+/// Maps the status code of an HTTP check (`None` when no valid status line
+/// came back: refused, timed out or malformed) to an outcome. Healthy below
+/// 500; reachable whenever the server answered at all.
+pub fn http_outcome(status: Option<u16>) -> Outcome {
+    match status {
+        Some(code) => Outcome {
+            health: if code < 500 { Status::Up } else { Status::Down },
+            reachable: Status::Up,
+        },
+        None => Outcome::same(Status::Down),
     }
 }
 
-/// Checks every target once, one thread per target, so the whole round takes
-/// about one `timeout` instead of one per target. Results are in input order.
-pub fn check_all(targets: &[Option<Target>], timeout: Duration) -> Vec<Status> {
+/// Sends `GET path` to the first address of `target` that accepts a
+/// connection and maps the answer with [`http_outcome`]. Only the status line
+/// is read and redirects are not followed. Everything (connect, request,
+/// status line) has to fit in `timeout`.
+pub fn check_http(target: &Target, path: &str, timeout: Duration) -> Outcome {
+    http_outcome(http_status(target, path, timeout))
+}
+
+/// The status code of `GET path`, or `None` without a valid status line.
+fn http_status(target: &Target, path: &str, timeout: Duration) -> Option<u16> {
+    let deadline = Instant::now() + timeout;
+    let addrs = (target.host.as_str(), target.port).to_socket_addrs().ok()?;
+    let mut stream = addrs.into_iter().find_map(|addr| {
+        let left = deadline.checked_duration_since(Instant::now())?;
+        TcpStream::connect_timeout(&addr, left).ok()
+    })?;
+    let left = deadline
+        .checked_duration_since(Instant::now())
+        .filter(|left| !left.is_zero())?;
+    stream.set_read_timeout(Some(left)).ok()?;
+    stream.set_write_timeout(Some(left)).ok()?;
+    let host = target.to_string();
+    http::get(&mut stream, &host, path, http::Until::StatusLine, deadline)
+        .ok()
+        .map(|response| response.status)
+}
+
+/// The Docker socket to use: `DOCKER_HOST` when it is a `unix://` address,
+/// otherwise `<home>/.docker/run/docker.sock` if it exists (Docker Desktop),
+/// otherwise `/var/run/docker.sock`. `None` means the daemon is unreachable:
+/// `DOCKER_HOST` uses another scheme (`tcp://`, `ssh://`, ...) or an empty
+/// path.
+pub fn docker_socket(docker_host: Option<&str>, home: Option<&Path>) -> Option<PathBuf> {
+    match docker_host.filter(|value| !value.is_empty()) {
+        Some(value) => value
+            .strip_prefix("unix://")
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from),
+        None => {
+            let desktop = home.map(|home| home.join(".docker/run/docker.sock"));
+            Some(
+                desktop
+                    .filter(|path| path.exists())
+                    .unwrap_or_else(|| PathBuf::from("/var/run/docker.sock")),
+            )
+        }
+    }
+}
+
+/// Maps a Docker `GET /containers/<name>/json` answer to a status: up when
+/// `State.Running` is true, `State.Restarting` and `State.Paused` are not
+/// true (missing counts as false) and `State.Health` is missing or `healthy`.
+/// Any other status code (404 for an unknown container), a missing `State` or
+/// invalid JSON is down.
+pub fn docker_status(http_status: u16, body: &[u8]) -> Status {
+    if http_status != 200 {
+        return Status::Down;
+    }
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return Status::Down;
+    };
+    let state = &value["State"];
+    let is_true = |field: &str| state[field] == serde_json::Value::Bool(true);
+    if !is_true("Running") || is_true("Restarting") || is_true("Paused") {
+        return Status::Down;
+    }
+    match &state["Health"] {
+        serde_json::Value::Null => Status::Up,
+        health => match health["Status"].as_str() {
+            // "none" is what the daemon reports for a container without a
+            // healthcheck.
+            Some("healthy" | "none") => Status::Up,
+            _ => Status::Down,
+        },
+    }
+}
+
+/// Asks the Docker daemon (socket from [`docker_socket`] and the environment)
+/// whether `container` is up. Never runs the `docker` command.
+pub fn check_docker(container: &str) -> Status {
+    let docker_host = std::env::var("DOCKER_HOST").ok();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let Some(socket) = docker_socket(docker_host.as_deref(), home.as_deref()) else {
+        return Status::Down;
+    };
+    let deadline = Instant::now() + DOCKER_TIMEOUT;
+    let Ok(mut stream) = crate::platform::connect_unix(&socket, DOCKER_TIMEOUT) else {
+        return Status::Down;
+    };
+    let path = format!("/containers/{container}/json");
+    match http::get(&mut stream, "localhost", &path, http::Until::Body, deadline) {
+        Ok(response) => docker_status(response.status, &response.body),
+        Err(_) => Status::Down,
+    }
+}
+
+/// Checks one service: `None` means "no check configured" (both unknown).
+/// `timeout` is the TCP connect timeout; HTTP checks use their own timeout
+/// and Docker checks `DOCKER_TIMEOUT`.
+pub fn check_service(check: Option<&Check>, timeout: Duration) -> Outcome {
+    match check {
+        None => Outcome::same(Status::Unknown),
+        Some(Check::Tcp(target)) => Outcome::from_up(check_tcp(target, timeout)),
+        Some(Check::Http {
+            target,
+            path,
+            timeout,
+        }) => check_http(target, path, *timeout),
+        Some(Check::Docker { container }) => Outcome::same(check_docker(container)),
+    }
+}
+
+/// Checks every service once, one thread per service, so the whole round
+/// takes about one timeout instead of one per service. Returns the health of
+/// each service (what `--check` reports), in input order.
+pub fn check_all(checks: &[Option<Check>], timeout: Duration) -> Vec<Status> {
     thread::scope(|scope| {
-        let handles: Vec<_> = targets
+        let handles: Vec<_> = checks
             .iter()
-            .map(|target| scope.spawn(move || check_service(target.as_ref(), timeout)))
+            .map(|check| scope.spawn(move || check_service(check.as_ref(), timeout).health))
             .collect();
         handles
             .into_iter()
@@ -265,40 +500,108 @@ impl Debounce {
 
 /// Starts the health thread.
 ///
-/// It checks every target once per `interval`, debounced by [`Debounce`].
-/// `on_change` is called with the full status list (one entry per target, in
-/// order) for the first round and afterwards **only when a reported status
-/// changes**. It returns `false` when the receiver is gone, which ends the
-/// thread.
+/// Every service with a check gets its own checker thread, which checks it,
+/// waits `interval` and starts over, so a slow or hanging check only delays
+/// itself. Health and reachability are debounced separately, each by its own
+/// [`Debounce`], so a health flap never hides a reachable page. `on_change` is
+/// called with the full [`Report`] for the first round and afterwards **only
+/// when a reported health or reachability changes**. The first round waits at
+/// most `interval` (at least `CONNECT_TIMEOUT`) for slow checks, which stay
+/// unknown until they answer. `on_change` returns `false` when the receiver
+/// is gone, which ends the thread (the checker threads end at their next
+/// result).
 pub fn spawn_health_thread<F>(
-    targets: Vec<Option<Target>>,
+    checks: Vec<Option<Check>>,
     interval: Duration,
     mut on_change: F,
 ) -> thread::JoinHandle<()>
 where
-    F: FnMut(Vec<Status>) -> bool + Send + 'static,
+    F: FnMut(Report) -> bool + Send + 'static,
 {
     thread::Builder::new()
         .name("devusher-health".to_string())
         .spawn(move || {
-            let mut services = vec![Debounce::new(); targets.len()];
-            let mut first_round = true;
-            loop {
-                let mut changed = first_round;
-                for (target, service) in targets.iter().zip(&mut services) {
-                    let raw = check_service(target.as_ref(), CONNECT_TIMEOUT);
-                    changed |= service.update(raw).is_some();
+            let (sender, results) = mpsc::channel();
+            let mut waiting: Vec<bool> = checks
+                .iter()
+                .enumerate()
+                .map(|(index, check)| match check {
+                    Some(check) => spawn_checker(index, check.clone(), interval, sender.clone()),
+                    None => false,
+                })
+                .collect();
+            drop(sender);
+
+            let mut services = vec![ServiceDebounce::default(); checks.len()];
+            let report = |services: &[ServiceDebounce]| Report {
+                dots: services.iter().map(|s| s.health.status()).collect(),
+                reach: services.iter().map(|s| s.reachable.status()).collect(),
+            };
+            let first_round_end = Instant::now() + interval.max(CONNECT_TIMEOUT);
+            while waiting.contains(&true) {
+                let Some(left) = first_round_end.checked_duration_since(Instant::now()) else {
+                    break;
+                };
+                let Ok((index, outcome)) = results.recv_timeout(left) else {
+                    break;
+                };
+                services[index].update(outcome);
+                waiting[index] = false;
+            }
+            if !on_change(report(&services)) {
+                return;
+            }
+
+            while let Ok((index, outcome)) = results.recv() {
+                let mut changed = services[index].update(outcome);
+                // Results that arrived together are reported together.
+                while let Ok((index, outcome)) = results.try_recv() {
+                    changed |= services[index].update(outcome);
                 }
-                if changed {
-                    if !on_change(services.iter().map(Debounce::status).collect()) {
-                        return;
-                    }
-                    first_round = false;
+                if changed && !on_change(report(&services)) {
+                    return;
                 }
-                thread::sleep(interval);
             }
         })
         .expect("the OS refused to spawn the health thread")
+}
+
+/// The two debouncers of one service: health (dot) and reachability (tab).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ServiceDebounce {
+    pub health: Debounce,
+    pub reachable: Debounce,
+}
+
+impl ServiceDebounce {
+    /// Feeds one raw outcome to both. Returns true if either reported status
+    /// changed.
+    pub fn update(&mut self, outcome: Outcome) -> bool {
+        let health = self.health.update(outcome.health).is_some();
+        let reachable = self.reachable.update(outcome.reachable).is_some();
+        health || reachable
+    }
+}
+
+/// Starts the thread that checks service `index` forever, sending each raw
+/// outcome. It ends when the receiver is gone. Returns false if the OS refused
+/// to start it (the service then stays unknown).
+fn spawn_checker(
+    index: usize,
+    check: Check,
+    interval: Duration,
+    sender: mpsc::Sender<(usize, Outcome)>,
+) -> bool {
+    thread::Builder::new()
+        .name(format!("devusher-check-{index}"))
+        .spawn(move || loop {
+            let raw = check_service(Some(&check), CONNECT_TIMEOUT);
+            if sender.send((index, raw)).is_err() {
+                return;
+            }
+            thread::sleep(interval);
+        })
+        .is_ok()
 }
 
 #[cfg(test)]

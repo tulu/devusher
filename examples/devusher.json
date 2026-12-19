@@ -17,6 +17,21 @@
     { "name": "Redirect", "group": "edge cases", "url": "http://127.0.0.1:8109" },
     { "name": "Frame-hostile", "group": "edge cases", "url": "http://127.0.0.1:8110" },
     { "name": "TCP only", "group": "edge cases", "tcp": 8107 },
+    {
+      "name": "Healthy page",
+      "group": "checks",
+      "url": "http://127.0.0.1:8101",
+      "check": "http",
+      "path": "/health"
+    },
+    {
+      "name": "Unhealthy API",
+      "group": "checks",
+      "url": "http://127.0.0.1:8113",
+      "check": "http",
+      "path": "/health"
+    },
+    { "name": "Docker demo", "group": "checks", "url": "http://127.0.0.1:8180", "check": "docker", "container": "devusher-demo" },
     { "name": "example.com", "url": "https://example.com", "check": "none" }
   ]
 }

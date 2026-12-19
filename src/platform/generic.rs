@@ -4,10 +4,15 @@
 //! yet. It uses wry's plain child webviews and has no native menu, so there
 //! are no keyboard shortcuts.
 
+use std::io;
+use std::path::Path;
+use std::time::Duration;
+
 use tao::event_loop::EventLoopProxy;
 use tao::window::{Window, WindowBuilder};
 use wry::{WebView, WebViewBuilder};
 
+use super::Stream;
 use crate::layout::Bounds;
 use crate::UserEvent;
 
@@ -66,4 +71,20 @@ pub fn install_menu(_tab_names: &[&str], _proxy: EventLoopProxy<UserEvent>) -> R
 
 pub fn open_inspector(webview: &WebView) {
     webview.open_devtools();
+}
+
+#[cfg(unix)]
+pub fn connect_unix(path: &Path, timeout: Duration) -> io::Result<Box<dyn Stream>> {
+    let stream = std::os::unix::net::UnixStream::connect(path)?;
+    stream.set_read_timeout(Some(timeout))?;
+    stream.set_write_timeout(Some(timeout))?;
+    Ok(Box::new(stream))
+}
+
+#[cfg(not(unix))]
+pub fn connect_unix(_path: &Path, _timeout: Duration) -> io::Result<Box<dyn Stream>> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "unix sockets are not supported on this platform",
+    ))
 }

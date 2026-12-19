@@ -6,13 +6,19 @@ use std::fmt;
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::health::{parse_url_address, Target};
+use crate::health::{
+    is_https_url, parse_url_address, request_target, Check, Target, DEFAULT_HTTP_TIMEOUT,
+};
 
 /// Default config file, relative to the working directory.
 pub const DEFAULT_CONFIG_PATH: &str = "./devusher.json";
+
+/// Accepted range of `timeout_ms`, in milliseconds.
+pub const TIMEOUT_MS_RANGE: std::ops::RangeInclusive<i64> = 100..=30_000;
 
 /// A validated service, ready to be shown and checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,8 +30,8 @@ pub struct Service {
     pub url: Option<String>,
     /// The `tcp` port as written in the config, even when `check: "none"` ignores it.
     pub tcp: Option<u16>,
-    /// What the health thread connects to. `None` means "no check" (grey dot).
-    pub health: Option<Target>,
+    /// What the health thread does. `None` means "no check" (grey dot).
+    pub health: Option<Check>,
 }
 
 impl Service {
@@ -38,6 +44,10 @@ impl Service {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub services: Vec<Service>,
+    /// Problems that do not stop devusher, one line each (without the
+    /// `devusher: warning: ` prefix), printed to stderr once the config is
+    /// loaded.
+    pub warnings: Vec<String>,
 }
 
 /// Everything that can be wrong with the config file. Each variant renders as
@@ -71,6 +81,27 @@ pub enum ConfigError {
         name: String,
         value: String,
     },
+    /// `path`, `timeout_ms` or `container` with a `check` they do not apply to.
+    NotForCheck {
+        name: String,
+        field: &'static str,
+        check: &'static str,
+    },
+    HttpNeedsUrl {
+        name: String,
+    },
+    BadPath {
+        name: String,
+    },
+    BadTimeout {
+        name: String,
+    },
+    DockerNeedsContainer {
+        name: String,
+    },
+    BadContainer {
+        name: String,
+    },
 }
 
 impl fmt::Display for ConfigError {
@@ -101,7 +132,36 @@ impl fmt::Display for ConfigError {
             ConfigError::BadCheck { name, value } => write!(
                 f,
                 "invalid config: service \"{name}\": unknown \"check\" value \"{value}\" \
-                 (expected \"tcp\" or \"none\")"
+                 (expected \"tcp\", \"http\", \"docker\" or \"none\")"
+            ),
+            ConfigError::NotForCheck { name, field, check } => write!(
+                f,
+                "invalid config: service \"{name}\": \"{field}\" only applies to check \"{check}\""
+            ),
+            ConfigError::HttpNeedsUrl { name } => write!(
+                f,
+                "invalid config: service \"{name}\": check \"http\" needs a \"url\""
+            ),
+            ConfigError::BadPath { name } => write!(
+                f,
+                "invalid config: service \"{name}\": \"path\" must start with \"/\" and \
+                 contain no whitespace or control characters"
+            ),
+            ConfigError::BadTimeout { name } => write!(
+                f,
+                "invalid config: service \"{name}\": \"timeout_ms\" must be an integer \
+                 between {} and {}",
+                TIMEOUT_MS_RANGE.start(),
+                TIMEOUT_MS_RANGE.end()
+            ),
+            ConfigError::DockerNeedsContainer { name } => write!(
+                f,
+                "invalid config: service \"{name}\": check \"docker\" needs a \"container\""
+            ),
+            ConfigError::BadContainer { name } => write!(
+                f,
+                "invalid config: service \"{name}\": \"container\" must be a container name \
+                 (a letter or digit, then letters, digits, \"_\", \".\" or \"-\")"
             ),
         }
     }
@@ -143,6 +203,18 @@ struct RawService {
     url: Option<String>,
     tcp: Option<i64>,
     check: Option<String>,
+    path: Option<String>,
+    timeout_ms: Option<i64>,
+    container: Option<String>,
+}
+
+/// The `check` field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CheckKind {
+    Tcp,
+    Http,
+    Docker,
+    None,
 }
 
 /// Hosts that are polled by default. Anything else (a hosted console, for
@@ -175,24 +247,45 @@ impl Config {
         }
 
         let mut services: Vec<Service> = Vec::with_capacity(raw.services.len());
+        let mut warnings = Vec::new();
         for (index, raw_service) in raw.services.into_iter().enumerate() {
-            let service = validate_service(index, raw_service)?;
+            let (service, warning) = validate_service(index, raw_service)?;
             if services.iter().any(|s| s.name == service.name) {
                 return Err(ConfigError::DuplicateName { name: service.name });
             }
             services.push(service);
+            warnings.extend(warning);
         }
-        Ok(Config { services })
+        Ok(Config { services, warnings })
     }
 }
 
-fn validate_service(index: usize, raw: RawService) -> Result<Service, ConfigError> {
+/// Docker container names: `[a-zA-Z0-9][a-zA-Z0-9_.-]*`. The name goes into
+/// an API path, so nothing else is accepted.
+pub fn is_valid_container_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+}
+
+/// A `path` for an HTTP check: starts with `/`, no whitespace or control
+/// characters.
+pub fn is_valid_check_path(path: &str) -> bool {
+    path.starts_with('/') && !path.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// Validates one service. Returns it with an optional warning line.
+fn validate_service(
+    index: usize,
+    raw: RawService,
+) -> Result<(Service, Option<String>), ConfigError> {
     let name = match raw.name.as_deref().map(str::trim) {
         Some(name) if !name.is_empty() => name.to_string(),
         _ => return Err(ConfigError::MissingName { index }),
     };
 
-    if raw.url.is_none() && raw.tcp.is_none() {
+    // A Docker check needs neither: the container is the target.
+    if raw.url.is_none() && raw.tcp.is_none() && raw.check.as_deref() != Some("docker") {
         return Err(ConfigError::MissingTarget { name });
     }
 
@@ -216,10 +309,12 @@ fn validate_service(index: usize, raw: RawService) -> Result<Service, ConfigErro
         None => None,
     };
 
-    let explicit_tcp = match raw.check.as_deref() {
-        None => false,
-        Some("tcp") => true,
-        Some("none") => false,
+    let kind = match raw.check.as_deref() {
+        None => None,
+        Some("tcp") => Some(CheckKind::Tcp),
+        Some("http") => Some(CheckKind::Http),
+        Some("docker") => Some(CheckKind::Docker),
+        Some("none") => Some(CheckKind::None),
         Some(other) => {
             return Err(ConfigError::BadCheck {
                 name,
@@ -227,25 +322,80 @@ fn validate_service(index: usize, raw: RawService) -> Result<Service, ConfigErro
             })
         }
     };
-    let check_disabled = raw.check.as_deref() == Some("none");
 
-    // Health source precedence: `check: "none"` > `tcp` > `url`.
-    let health = if check_disabled {
-        None
-    } else if let Some(port) = tcp_port {
-        Some(Target::new("localhost", port))
-    } else {
-        // Non-local hosts are never polled unless `check: "tcp"` is explicit.
-        url_target.filter(|target| explicit_tcp || is_local_host(&target.host))
+    let not_for_check = |field, check| ConfigError::NotForCheck {
+        name: name.clone(),
+        field,
+        check,
+    };
+    if kind != Some(CheckKind::Http) {
+        if raw.path.is_some() {
+            return Err(not_for_check("path", "http"));
+        }
+        if raw.timeout_ms.is_some() {
+            return Err(not_for_check("timeout_ms", "http"));
+        }
+    }
+    if kind != Some(CheckKind::Docker) && raw.container.is_some() {
+        return Err(not_for_check("container", "docker"));
+    }
+
+    let mut warning = None;
+    let health = match kind {
+        Some(CheckKind::None) => None,
+        // Without `check` (or with `check: "tcp"`): `tcp` > `url`.
+        None | Some(CheckKind::Tcp) => match tcp_port {
+            Some(port) => Some(Check::Tcp(Target::new("localhost", port))),
+            // Non-local hosts are never polled unless `check` is explicit.
+            None => url_target
+                .filter(|target| kind.is_some() || is_local_host(&target.host))
+                .map(Check::Tcp),
+        },
+        Some(CheckKind::Http) => {
+            let (Some(url), Some(target)) = (raw.url.as_deref(), url_target) else {
+                return Err(ConfigError::HttpNeedsUrl { name });
+            };
+            if raw.path.as_deref().is_some_and(|p| !is_valid_check_path(p)) {
+                return Err(ConfigError::BadPath { name });
+            }
+            let timeout = match raw.timeout_ms {
+                None => DEFAULT_HTTP_TIMEOUT,
+                Some(ms) if TIMEOUT_MS_RANGE.contains(&ms) => {
+                    Duration::from_millis(ms.unsigned_abs())
+                }
+                Some(_) => return Err(ConfigError::BadTimeout { name }),
+            };
+            if is_https_url(url) {
+                warning = Some(format!(
+                    "service \"{name}\": check \"http\" does not support https:// yet; \
+                     checking the port with tcp instead"
+                ));
+                Some(Check::Tcp(target))
+            } else {
+                Some(Check::Http {
+                    target,
+                    path: request_target(url, raw.path.as_deref()),
+                    timeout,
+                })
+            }
+        }
+        Some(CheckKind::Docker) => match raw.container {
+            None => return Err(ConfigError::DockerNeedsContainer { name }),
+            Some(container) if is_valid_container_name(&container) => {
+                Some(Check::Docker { container })
+            }
+            Some(_) => return Err(ConfigError::BadContainer { name }),
+        },
     };
 
-    Ok(Service {
+    let service = Service {
         name,
         group: raw.group,
         url: raw.url,
         tcp: tcp_port,
         health,
-    })
+    };
+    Ok((service, warning))
 }
 
 #[cfg(test)]

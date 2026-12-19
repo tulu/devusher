@@ -9,6 +9,29 @@ fn one(service_json: &str) -> Result<Service, ConfigError> {
     parse(&doc).map(|mut config| config.services.remove(0))
 }
 
+fn tcp(host: &str, port: u16) -> Option<Check> {
+    Some(Check::Tcp(Target::new(host, port)))
+}
+
+fn http(host: &str, port: u16, path: &str, timeout_ms: u64) -> Option<Check> {
+    Some(Check::Http {
+        target: Target::new(host, port),
+        path: path.to_string(),
+        timeout: Duration::from_millis(timeout_ms),
+    })
+}
+
+fn docker(container: &str) -> Option<Check> {
+    Some(Check::Docker {
+        container: container.to_string(),
+    })
+}
+
+/// The error message for a one-service config.
+fn error(service_json: &str) -> String {
+    one(service_json).unwrap_err().to_string()
+}
+
 #[test]
 fn parses_a_typical_config() {
     let config = parse(
@@ -24,15 +47,9 @@ fn parses_a_typical_config() {
     .unwrap();
     assert_eq!(config.services.len(), 4);
     assert!(config.services[0].has_tab());
-    assert_eq!(
-        config.services[0].health,
-        Some(Target::new("localhost", 3001))
-    );
+    assert_eq!(config.services[0].health, tcp("localhost", 3001));
     assert!(!config.services[2].has_tab());
-    assert_eq!(
-        config.services[2].health,
-        Some(Target::new("localhost", 27017))
-    );
+    assert_eq!(config.services[2].health, tcp("localhost", 27017));
     assert_eq!(config.services[3].health, None);
 }
 
@@ -173,7 +190,7 @@ fn rejects_bad_tcp_ports() {
 
 #[test]
 fn rejects_unknown_check_values() {
-    for value in ["http", "docker", "TCP", ""] {
+    for value in ["https", "HTTP", "Docker", "TCP", "udp", ""] {
         let err = one(&format!(
             r#"{{"name":"A","url":"http://localhost","check":"{value}"}}"#
         ))
@@ -192,15 +209,15 @@ fn rejects_unknown_check_values() {
 fn url_service_gets_a_tab_and_a_health_target_from_the_url() {
     let service = one(r#"{"name":"A","url":"http://localhost:3001/docs?x=1"}"#).unwrap();
     assert!(service.has_tab());
-    assert_eq!(service.health, Some(Target::new("localhost", 3001)));
+    assert_eq!(service.health, tcp("localhost", 3001));
 }
 
 #[test]
 fn url_default_ports_are_used_for_health() {
     let http = one(r#"{"name":"A","url":"http://localhost"}"#).unwrap();
     let https = one(r#"{"name":"B","url":"https://localhost"}"#).unwrap();
-    assert_eq!(http.health, Some(Target::new("localhost", 80)));
-    assert_eq!(https.health, Some(Target::new("localhost", 443)));
+    assert_eq!(http.health, tcp("localhost", 80));
+    assert_eq!(https.health, tcp("localhost", 443));
 }
 
 #[test]
@@ -208,7 +225,7 @@ fn tcp_only_service_has_no_tab_but_has_health() {
     let service = one(r#"{"name":"Mongo","tcp":27017}"#).unwrap();
     assert!(!service.has_tab());
     assert_eq!(service.url, None);
-    assert_eq!(service.health, Some(Target::new("localhost", 27017)));
+    assert_eq!(service.health, tcp("localhost", 27017));
 }
 
 #[test]
@@ -216,7 +233,7 @@ fn precedence_tcp_beats_url_for_health_but_url_gives_the_tab() {
     let service = one(r#"{"name":"A","url":"http://localhost:3000","tcp":4000}"#).unwrap();
     assert!(service.has_tab());
     assert_eq!(service.url.as_deref(), Some("http://localhost:3000"));
-    assert_eq!(service.health, Some(Target::new("localhost", 4000)));
+    assert_eq!(service.health, tcp("localhost", 4000));
 }
 
 #[test]
@@ -245,7 +262,7 @@ fn the_configured_tcp_port_is_kept_even_when_not_checked() {
 #[test]
 fn explicit_check_tcp_matches_the_default_for_local_hosts() {
     let service = one(r#"{"name":"A","url":"http://localhost:3000","check":"tcp"}"#).unwrap();
-    assert_eq!(service.health, Some(Target::new("localhost", 3000)));
+    assert_eq!(service.health, tcp("localhost", 3000));
 }
 
 #[test]
@@ -259,16 +276,13 @@ fn non_local_hosts_default_to_no_check() {
 fn non_local_hosts_are_checked_when_check_is_explicit() {
     let service =
         one(r#"{"name":"Console","url":"https://console.example.com","check":"tcp"}"#).unwrap();
-    assert_eq!(
-        service.health,
-        Some(Target::new("console.example.com", 443))
-    );
+    assert_eq!(service.health, tcp("console.example.com", 443));
 }
 
 #[test]
 fn tcp_port_on_a_service_with_a_remote_url_still_checks_localhost() {
     let service = one(r#"{"name":"A","url":"https://console.example.com","tcp":5432}"#).unwrap();
-    assert_eq!(service.health, Some(Target::new("localhost", 5432)));
+    assert_eq!(service.health, tcp("localhost", 5432));
 }
 
 #[test]
@@ -298,15 +312,15 @@ fn local_host_list() {
 #[test]
 fn subdomain_hosts_default_to_checked() {
     let service = one(r#"{"name":"A","url":"http://app.localhost:3000"}"#).unwrap();
-    assert_eq!(service.health, Some(Target::new("app.localhost", 3000)));
+    assert_eq!(service.health, tcp("app.localhost", 3000));
     let service = one(r#"{"name":"B","url":"https://api.test"}"#).unwrap();
-    assert_eq!(service.health, Some(Target::new("api.test", 443)));
+    assert_eq!(service.health, tcp("api.test", 443));
 }
 
 #[test]
 fn ipv6_loopback_url_is_checked() {
     let service = one(r#"{"name":"A","url":"http://[::1]:3000"}"#).unwrap();
-    assert_eq!(service.health, Some(Target::new("::1", 3000)));
+    assert_eq!(service.health, tcp("::1", 3000));
 }
 
 #[test]
@@ -333,6 +347,16 @@ fn error_messages_are_single_line_and_specific() {
             name: "A".into(),
             reason: "nope".into(),
         },
+        ConfigError::NotForCheck {
+            name: "A".into(),
+            field: "path",
+            check: "http",
+        },
+        ConfigError::HttpNeedsUrl { name: "A".into() },
+        ConfigError::BadPath { name: "A".into() },
+        ConfigError::BadTimeout { name: "A".into() },
+        ConfigError::DockerNeedsContainer { name: "A".into() },
+        ConfigError::BadContainer { name: "A".into() },
     ];
     for err in errors {
         let text = err.to_string();
@@ -417,6 +441,28 @@ fn the_example_config_is_valid_and_covers_the_demo() {
     assert!(services.iter().filter(|s| s.has_tab()).count() >= 10);
     assert!(services.iter().any(|s| s.name.chars().count() >= 60));
     assert!(services.iter().any(|s| !s.has_tab() && s.health.is_some()));
+    assert!(config.warnings.is_empty(), "{:?}", config.warnings);
+
+    let health = |name: &str| {
+        services
+            .iter()
+            .find(|s| s.name == name)
+            .unwrap_or_else(|| panic!("{name} is missing"))
+            .health
+            .clone()
+    };
+    assert_eq!(
+        health("Healthy page"),
+        http("127.0.0.1", 8101, "/health", 2000)
+    );
+    assert_eq!(
+        health("Unhealthy API"),
+        http("127.0.0.1", 8113, "/health", 2000)
+    );
+    assert_eq!(health("Docker demo"), docker("devusher-demo"));
+    assert!(services
+        .iter()
+        .any(|s| s.name == "Docker demo" && s.has_tab()));
 
     let mut groups: Vec<&str> = services.iter().filter_map(|s| s.group.as_deref()).collect();
     groups.sort_unstable();
@@ -428,4 +474,337 @@ fn the_example_config_is_valid_and_covers_the_demo() {
         .find(|s| s.url.as_deref() == Some("https://example.com"))
         .unwrap();
     assert_eq!(external.health, None);
+}
+
+#[test]
+fn check_http_uses_the_path_and_query_of_the_url() {
+    let service =
+        one(r#"{"name":"A","url":"http://localhost:3001/app?x=1#top","check":"http"}"#).unwrap();
+    assert!(service.has_tab());
+    assert_eq!(service.health, http("localhost", 3001, "/app?x=1", 2000));
+
+    let bare = one(r#"{"name":"B","url":"http://localhost:3001","check":"http"}"#).unwrap();
+    assert_eq!(bare.health, http("localhost", 3001, "/", 2000));
+}
+
+#[test]
+fn path_replaces_the_path_of_the_url() {
+    let service = one(
+        r#"{"name":"A","url":"http://127.0.0.1:8101/app?x=1","check":"http","path":"/health"}"#,
+    )
+    .unwrap();
+    assert_eq!(service.health, http("127.0.0.1", 8101, "/health", 2000));
+    // The tab still opens the configured URL.
+    assert_eq!(
+        service.url.as_deref(),
+        Some("http://127.0.0.1:8101/app?x=1")
+    );
+
+    let with_query =
+        one(r#"{"name":"B","url":"http://localhost:1","check":"http","path":"/health?full=1"}"#)
+            .unwrap();
+    assert_eq!(
+        with_query.health,
+        http("localhost", 1, "/health?full=1", 2000)
+    );
+}
+
+#[test]
+fn timeout_ms_bounds() {
+    for (ms, expected) in [(100, 100), (2500, 2500), (30000, 30000)] {
+        let service = one(&format!(
+            r#"{{"name":"A","url":"http://localhost:1","check":"http","timeout_ms":{ms}}}"#
+        ))
+        .unwrap();
+        assert_eq!(service.health, http("localhost", 1, "/", expected), "{ms}");
+    }
+    for ms in ["99", "30001", "0", "-5", "99999999999"] {
+        let json = format!(
+            r#"{{"name":"A","url":"http://localhost:1","check":"http","timeout_ms":{ms}}}"#
+        );
+        assert_eq!(
+            one(&json),
+            Err(ConfigError::BadTimeout { name: "A".into() }),
+            "{ms}"
+        );
+    }
+    for ms in [r#""2000""#, "2000.5", "null"] {
+        let json = format!(
+            r#"{{"name":"A","url":"http://localhost:1","check":"http","timeout_ms":{ms}}}"#
+        );
+        let result = one(&json);
+        if ms == "null" {
+            // `null` is the same as leaving the field out.
+            assert_eq!(result.unwrap().health, http("localhost", 1, "/", 2000));
+        } else {
+            assert!(matches!(result, Err(ConfigError::Parse(_))), "{ms}");
+        }
+    }
+}
+
+#[test]
+fn check_http_needs_a_url() {
+    assert_eq!(
+        one(r#"{"name":"A","tcp":3000,"check":"http"}"#),
+        Err(ConfigError::HttpNeedsUrl { name: "A".into() })
+    );
+    // Without `url` and `tcp` the existing error comes first.
+    assert_eq!(
+        one(r#"{"name":"A","check":"http"}"#),
+        Err(ConfigError::MissingTarget { name: "A".into() })
+    );
+}
+
+#[test]
+fn explicit_check_http_beats_the_tcp_port() {
+    let service =
+        one(r#"{"name":"A","url":"http://localhost:3000","tcp":4000,"check":"http"}"#).unwrap();
+    assert_eq!(service.health, http("localhost", 3000, "/", 2000));
+    assert_eq!(service.tcp, Some(4000));
+}
+
+#[test]
+fn explicit_http_and_docker_checks_poll_non_local_hosts() {
+    let service =
+        one(r#"{"name":"A","url":"http://api.example.com/health","check":"http"}"#).unwrap();
+    assert_eq!(service.health, http("api.example.com", 80, "/health", 2000));
+
+    let service =
+        one(r#"{"name":"B","url":"https://console.example.com","check":"docker","container":"c"}"#)
+            .unwrap();
+    assert_eq!(service.health, docker("c"));
+}
+
+#[test]
+fn check_http_on_https_falls_back_to_tcp_with_one_warning() {
+    let config = parse(
+        r#"{"services":[
+          {"name":"Secure","url":"https://localhost:8443/app","check":"http","path":"/health","timeout_ms":500},
+          {"name":"Plain","url":"http://localhost:8080","check":"http"},
+          {"name":"Remote","url":"https://api.example.com","check":"http"}
+        ]}"#,
+    )
+    .unwrap();
+    assert_eq!(config.services[0].health, tcp("localhost", 8443));
+    assert_eq!(
+        config.services[1].health,
+        http("localhost", 8080, "/", 2000)
+    );
+    assert_eq!(config.services[2].health, tcp("api.example.com", 443));
+    assert_eq!(
+        config.warnings,
+        [
+            "service \"Secure\": check \"http\" does not support https:// yet; \
+             checking the port with tcp instead",
+            "service \"Remote\": check \"http\" does not support https:// yet; \
+             checking the port with tcp instead",
+        ]
+    );
+}
+
+#[test]
+fn configs_without_http_checks_have_no_warnings() {
+    let config = parse(r#"{"services":[{"name":"A","url":"https://localhost"}]}"#).unwrap();
+    assert!(config.warnings.is_empty());
+}
+
+#[test]
+fn https_fallback_still_validates_path_and_timeout() {
+    assert_eq!(
+        one(r#"{"name":"A","url":"https://localhost","check":"http","path":"health"}"#),
+        Err(ConfigError::BadPath { name: "A".into() })
+    );
+    assert_eq!(
+        one(r#"{"name":"A","url":"https://localhost","check":"http","timeout_ms":1}"#),
+        Err(ConfigError::BadTimeout { name: "A".into() })
+    );
+}
+
+#[test]
+fn rejects_bad_paths() {
+    for path in [
+        "",
+        "health",
+        "http://x/health",
+        "/a b",
+        r"/a\nb",
+        r"/a\tb",
+        r"/a\u0000",
+    ] {
+        let json =
+            format!(r#"{{"name":"A","url":"http://localhost:1","check":"http","path":"{path}"}}"#);
+        assert_eq!(
+            one(&json),
+            Err(ConfigError::BadPath { name: "A".into() }),
+            "{path}"
+        );
+    }
+    assert!(is_valid_check_path("/"));
+    assert!(is_valid_check_path("/health?full=1&x=%20"));
+    assert!(is_valid_check_path("/é"));
+}
+
+#[test]
+fn check_docker_needs_no_url_and_no_tcp() {
+    let service = one(r#"{"name":"D","check":"docker","container":"devusher-demo"}"#).unwrap();
+    assert!(!service.has_tab());
+    assert_eq!(service.url, None);
+    assert_eq!(service.tcp, None);
+    assert_eq!(service.health, docker("devusher-demo"));
+}
+
+#[test]
+fn check_docker_with_a_url_keeps_its_tab_and_ignores_the_tcp_port() {
+    let service = one(
+        r#"{"name":"D","url":"http://localhost:8080","tcp":5432,"check":"docker","container":"web"}"#,
+    )
+    .unwrap();
+    assert!(service.has_tab());
+    assert_eq!(service.tcp, Some(5432));
+    assert_eq!(service.health, docker("web"));
+}
+
+#[test]
+fn check_docker_needs_a_container() {
+    assert_eq!(
+        one(r#"{"name":"D","check":"docker"}"#),
+        Err(ConfigError::DockerNeedsContainer { name: "D".into() })
+    );
+    assert_eq!(
+        one(r#"{"name":"D","url":"http://localhost:1","check":"docker"}"#),
+        Err(ConfigError::DockerNeedsContainer { name: "D".into() })
+    );
+}
+
+#[test]
+fn container_names() {
+    for name in ["a", "A1", "9", "my.app-1_2", "devusher-demo"] {
+        assert!(is_valid_container_name(name), "{name}");
+        let json = format!(r#"{{"name":"D","check":"docker","container":"{name}"}}"#);
+        assert_eq!(one(&json).unwrap().health, docker(name));
+    }
+    for name in [
+        "", "-x", ".x", "_x", "a/b", "../x", "a b", "a%2F", "x?y", "x#y", "é", "/x",
+    ] {
+        assert!(!is_valid_container_name(name), "{name}");
+        let json = format!(r#"{{"name":"D","check":"docker","container":"{name}"}}"#);
+        assert_eq!(
+            one(&json),
+            Err(ConfigError::BadContainer { name: "D".into() }),
+            "{name}"
+        );
+    }
+    assert!(matches!(
+        one(r#"{"name":"D","check":"docker","container":5}"#),
+        Err(ConfigError::Parse(_))
+    ));
+}
+
+#[test]
+fn path_and_timeout_only_apply_to_check_http() {
+    for check in [
+        "",
+        r#","check":"tcp""#,
+        r#","check":"none""#,
+        r#","check":"docker","container":"c""#,
+    ] {
+        for (field, value) in [("path", r#""/health""#), ("timeout_ms", "1000")] {
+            let json =
+                format!(r#"{{"name":"A","url":"http://localhost:1"{check},"{field}":{value}}}"#);
+            assert_eq!(
+                one(&json),
+                Err(ConfigError::NotForCheck {
+                    name: "A".into(),
+                    field,
+                    check: "http"
+                }),
+                "{json}"
+            );
+        }
+    }
+}
+
+#[test]
+fn container_only_applies_to_check_docker() {
+    for check in [
+        "",
+        r#","check":"tcp""#,
+        r#","check":"none""#,
+        r#","check":"http""#,
+    ] {
+        let json = format!(r#"{{"name":"A","url":"http://localhost:1"{check},"container":"c"}}"#);
+        assert_eq!(
+            one(&json),
+            Err(ConfigError::NotForCheck {
+                name: "A".into(),
+                field: "container",
+                check: "docker"
+            }),
+            "{json}"
+        );
+    }
+}
+
+#[test]
+fn new_error_messages() {
+    assert_eq!(
+        error(r#"{"name":"X","url":"http://localhost:1","path":"/health"}"#),
+        r#"invalid config: service "X": "path" only applies to check "http""#
+    );
+    assert_eq!(
+        error(r#"{"name":"X","tcp":1,"check":"tcp","timeout_ms":500}"#),
+        r#"invalid config: service "X": "timeout_ms" only applies to check "http""#
+    );
+    assert_eq!(
+        error(r#"{"name":"X","url":"http://localhost:1","check":"http","container":"c"}"#),
+        r#"invalid config: service "X": "container" only applies to check "docker""#
+    );
+    assert_eq!(
+        error(r#"{"name":"X","tcp":1,"check":"http"}"#),
+        r#"invalid config: service "X": check "http" needs a "url""#
+    );
+    assert_eq!(
+        error(r#"{"name":"X","url":"http://localhost:1","check":"http","path":"health"}"#),
+        r#"invalid config: service "X": "path" must start with "/" and contain no whitespace or control characters"#
+    );
+    assert_eq!(
+        error(r#"{"name":"X","url":"http://localhost:1","check":"http","timeout_ms":50}"#),
+        r#"invalid config: service "X": "timeout_ms" must be an integer between 100 and 30000"#
+    );
+    assert_eq!(
+        error(r#"{"name":"X","check":"docker"}"#),
+        r#"invalid config: service "X": check "docker" needs a "container""#
+    );
+    assert_eq!(
+        error(r#"{"name":"X","check":"docker","container":"a/b"}"#),
+        r#"invalid config: service "X": "container" must be a container name (a letter or digit, then letters, digits, "_", "." or "-")"#
+    );
+    assert_eq!(
+        error(r#"{"name":"X","tcp":1,"check":"ping"}"#),
+        r#"invalid config: service "X": unknown "check" value "ping" (expected "tcp", "http", "docker" or "none")"#
+    );
+}
+
+#[test]
+fn existing_error_messages_are_unchanged() {
+    assert_eq!(
+        error(r#"{"name":"X"}"#),
+        r#"invalid config: service "X" needs a "url" or a "tcp" port"#
+    );
+    assert_eq!(
+        error(r#"{"name":"X","tcp":0}"#),
+        r#"invalid config: service "X": "tcp" must be a port between 1 and 65535"#
+    );
+    assert_eq!(
+        error(r#"{"name":"X","url":"ftp://x"}"#),
+        r#"invalid config: service "X": only http:// and https:// URLs are supported"#
+    );
+    assert_eq!(
+        error(r#"{"url":"http://localhost"}"#),
+        r#"invalid config: service #1 needs a non-empty "name""#
+    );
+    assert_eq!(
+        parse(r#"{"services":[]}"#).unwrap_err().to_string(),
+        r#"invalid config: "services" must not be empty"#
+    );
 }

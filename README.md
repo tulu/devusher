@@ -17,9 +17,10 @@ devusher only observes. It never starts, stops or restarts your processes.
 ## Features
 
 - Vertical tab per service, with a live status dot (green, red or grey).
+- Status from a TCP port, an HTTP health endpoint or a Docker container's state.
 - Tabs load lazily and keep their state while you switch (scroll, forms, SPA routes).
-- A service that is down shows a clear "not loaded" page with the URL it will open, and the tab
-  loads by itself as soon as the service comes up.
+- A service that does not answer shows a clear "not loaded" page with the URL it will open, and
+  the tab loads by itself as soon as the service answers again.
 - Back, forward and reload buttons plus a read-only address bar.
 - Web Inspector for each tab, docked inside the tab.
 - Keyboard shortcuts for switching tabs, reloading, history and the inspector.
@@ -76,23 +77,70 @@ If there is no devusher.json in the current directory, devusher prints a hint an
 | `name` | Required, unique. Shown in the sidebar. |
 | `url` | `http://` or `https://` address. The service gets a tab. |
 | `tcp` | A port to check. The service gets a status dot but no tab (databases, queues). |
-| `check` | `"tcp"` or `"none"`. `"none"` turns the status check off (grey dot). |
+| `check` | `"tcp"`, `"http"`, `"docker"` or `"none"`. See [Checks](#checks). `"none"` turns the status check off (grey dot). |
+| `path` | Only with `"check": "http"`. The path to request (starts with `/`, may have a `?query`) instead of the path of `url`. |
+| `timeout_ms` | Only with `"check": "http"`. How long the check may take, 100 to 30000. Default 2000. |
+| `container` | Required with `"check": "docker"`, not allowed otherwise. The container name (letters, digits, `_`, `.`, `-`). |
 | `group` | Accepted, not shown yet. |
 
-Each service needs at least a `url` or a `tcp`. When both are present, `tcp` is checked and `url`
-opens the tab. Addresses on hosts other than `localhost`, `127.0.0.1`, `::1`, `*.localhost` and
-`*.test` are not polled unless you set `"check": "tcp"`.
+Each service needs at least a `url` or a `tcp`, except with `"check": "docker"`, which needs
+neither (without a `url` the service has a dot but no tab). Without `check`, `tcp` is checked when
+present, otherwise the port of `url`. Addresses on hosts other than `localhost`, `127.0.0.1`,
+`::1`, `*.localhost` and `*.test` are not polled unless `check` is set explicitly.
+
+For example, a dev server whose port opens before it can serve requests, and a worker that only
+runs in Docker:
+
+```json
+{ "name": "API", "url": "http://localhost:3001", "check": "http", "path": "/health" },
+{ "name": "Worker", "check": "docker", "container": "worker" }
+```
+
+### Checks
+
+| `check` | Up means |
+|---|---|
+| `tcp` | A TCP connection to the port succeeds. |
+| `http` | `GET` on the `url` (or on its `path`) answers with a status below 500 within `timeout_ms`. 404 and redirects count as up; redirects are not followed. A refused connection, a timeout, a response that is not HTTP or a 5xx status is down. |
+| `docker` | The container is running and, if it has a healthcheck, `healthy`. `starting`, `unhealthy`, restarting, paused, stopped, unknown container or an unreachable Docker daemon is down. |
+
+With `http`, the dot turns red when the health endpoint fails (status 500 or higher, or no answer),
+but the tab still loads its page whenever the server answers at all, whatever the status. The
+"not loaded" page appears only when nothing answers (connection refused, timeout or a response
+that is not HTTP). That way an API whose `/health` says 503 still shows its pages.
+
+`http` does not support `https://` yet: with an `https://` URL, devusher prints one warning when it
+loads the config and checks the port with `tcp` instead.
+
+`docker` asks the Docker daemon through its unix socket. devusher looks for the socket in this
+order: `DOCKER_HOST` (only `unix://` addresses), `~/.docker/run/docker.sock`, then
+`/var/run/docker.sock`. With Colima, OrbStack, Rancher Desktop or another setup whose socket is
+elsewhere, launch devusher with `DOCKER_HOST=unix:///path/to/docker.sock`. A `DOCKER_HOST` with
+another scheme (`tcp://`, `ssh://`) counts as unreachable. devusher never starts or stops
+containers, and never runs the `docker` command.
+
+A Docker service with no `url` only gets a status dot. Add a `url` (and publish the port with
+`-p`) to get a tab as well: the tab opens the published port and the dot follows the container.
+
+```json
+{ "name": "Web", "url": "http://127.0.0.1:8180", "check": "docker", "container": "web" }
+```
+
+```sh
+docker run -d --name web -p 8180:80 nginx
+```
 
 ### Status dots
 
 | Dot | Meaning |
 |---|---|
-| Green | Something is accepting connections on the service's port. |
-| Red | Nothing is listening. The tab shows the "not loaded" page. |
+| Green | The service passes its check: the port accepts connections (`tcp`), it answers below 500 (`http`) or the container runs (`docker`). |
+| Red | The check fails. If nothing answers at all, the tab (if the service has one) shows the "not loaded" page with the reason; an `http` service that answers with an error status keeps showing its page. |
 | Grey | Not checked (`"check": "none"`) or not known yet. |
 
-Ports are checked every 2 seconds. A service that was up is shown as down after two failed checks
-in a row, so a busy dev server does not flicker.
+Services are checked every 2 seconds, each on its own, so a slow check never holds up the others.
+A service that was up is shown as down after two failed checks in a row, so a busy dev server does
+not flicker.
 
 ### Shortcuts
 
@@ -114,7 +162,7 @@ devusher [options] [path]
 | `[path]` | Config file. Defaults to `./devusher.json`. |
 | `-c <path>`, `--config <path>`, `--config=<path>` | Same as `[path]`. Giving the config more than once is an error. |
 | `--list` | Print the configured services and exit. No network. |
-| `--check` | Check every service once, print the results and exit. |
+| `--check` | Check every service once (tcp, http or docker), print the results and exit. |
 | `--json` | With `--list` or `--check`: print JSON instead of text. |
 | `-h`, `--help` | Print the help and exit. |
 | `-V`, `--version` | Print the version and exit. |
@@ -122,21 +170,27 @@ devusher [options] [path]
 Without `--list` or `--check`, devusher opens its window. `--list`, `--check`, `--help` and
 `--version` never open a window and work without a display (over SSH, in CI).
 
-`--list` prints one line per service, in config order: name, address (the URL, or `tcp <port>`),
-check (`tcp` or `none`) and `tab` or `no tab`.
+`--list` prints one line per service, in config order: name, address (the URL, `tcp <port>`, or
+`-` for a Docker check without either), the check that actually runs (`tcp`, `http`, `docker` or
+`none`; an `http` check on an `https://` URL shows `tcp`) and `tab` or `no tab`.
 
-`--check` connects to every service once, all at the same time, with a 1 second timeout, and prints
-one line per service: `up`, `down` or `unknown`, the name and the address checked (`-` when there
-is none). `unknown` means the service is not checked (`"check": "none"`, or a host that is not
-polled; see [Configuration](#configuration)), as with the grey dot.
+`--check` checks every service once, all at the same time (1 second timeout for `tcp` and
+`docker`, `timeout_ms` for `http`), and prints one line per service: `up`, `down` or `unknown`,
+the name and what was checked: `host:port` for `tcp`, `http://host:port/path` for `http`,
+`docker:<container>` for `docker`, `-` when nothing is. `unknown` means the service is not checked
+(`"check": "none"`, or a host that is not polled; see [Configuration](#configuration)), as with
+the grey dot.
 
-With this config (and something listening on port 3000, nothing on 5672):
+With this config (and something listening on port 3000, an API on 3001 whose `/health` answers
+200, nothing on 5672 and no container named `worker`):
 
 ```json
 {
   "services": [
     { "name": "Web", "url": "http://localhost:3000" },
+    { "name": "API", "url": "http://localhost:3001", "check": "http", "path": "/health" },
     { "name": "RabbitMQ", "tcp": 5672 },
+    { "name": "Worker", "check": "docker", "container": "worker" },
     { "name": "Console", "url": "https://console.example.com", "check": "none" }
   ]
 }
@@ -144,12 +198,16 @@ With this config (and something listening on port 3000, nothing on 5672):
 
 ```text
 $ devusher --list
-Web       http://localhost:3000        tcp   tab
-RabbitMQ  tcp 5672                     tcp   no tab
-Console   https://console.example.com  none  tab
+Web       http://localhost:3000        tcp     tab
+API       http://localhost:3001        http    tab
+RabbitMQ  tcp 5672                     tcp     no tab
+Worker    -                            docker  no tab
+Console   https://console.example.com  none    tab
 $ devusher --check
 up       Web       localhost:3000
+up       API       http://localhost:3001/health
 down     RabbitMQ  localhost:5672
+down     Worker    docker:worker
 unknown  Console   -
 ```
 
@@ -176,10 +234,24 @@ For the config above, `devusher --list --json` prints an array with one object p
     "has_tab": true
   },
   {
+    "name": "API",
+    "url": "http://localhost:3001",
+    "tcp": null,
+    "check": "http",
+    "has_tab": true
+  },
+  {
     "name": "RabbitMQ",
     "url": null,
     "tcp": 5672,
     "check": "tcp",
+    "has_tab": false
+  },
+  {
+    "name": "Worker",
+    "url": null,
+    "tcp": null,
+    "check": "docker",
     "has_tab": false
   },
   {
@@ -197,10 +269,10 @@ For the config above, `devusher --list --json` prints an array with one object p
 | `name` | string |
 | `url` | string, or `null` when the service has no `url` |
 | `tcp` | number, or `null` when the service has no `tcp` |
-| `check` | `"tcp"` or `"none"` |
+| `check` | `"tcp"`, `"http"`, `"docker"` or `"none"`: the check that actually runs (`"tcp"` for an `http` check on an `https://` URL) |
 | `has_tab` | boolean |
 
-and `devusher --check --json` prints (exit code 3, because RabbitMQ is down):
+and `devusher --check --json` prints (exit code 3, because RabbitMQ and Worker are down):
 
 ```json
 [
@@ -210,9 +282,19 @@ and `devusher --check --json` prints (exit code 3, because RabbitMQ is down):
     "target": "localhost:3000"
   },
   {
+    "name": "API",
+    "status": "up",
+    "target": "http://localhost:3001/health"
+  },
+  {
     "name": "RabbitMQ",
     "status": "down",
     "target": "localhost:5672"
+  },
+  {
+    "name": "Worker",
+    "status": "down",
+    "target": "docker:worker"
   },
   {
     "name": "Console",
@@ -226,7 +308,7 @@ and `devusher --check --json` prints (exit code 3, because RabbitMQ is down):
 |---|---|
 | `name` | string |
 | `status` | `"up"`, `"down"` or `"unknown"` |
-| `target` | `"host:port"` that was checked (`"[::1]:port"` for IPv6), or `null` when not checked |
+| `target` | What was checked: `"host:port"` for `tcp` (`"[::1]:port"` for IPv6), `"http://host:port/path"` for `http`, `"docker:<container>"` for `docker`; `null` when not checked |
 
 These field names are stable: they will not be renamed without a new major version (before 1.0, without a new minor version).
 
@@ -245,8 +327,9 @@ exit "$status"
 
 ## Good to know
 
-- When a service goes down, its tab is replaced by the "not loaded" page, so unsaved page state
-  (a half-filled form, for example) is lost. The tab reloads by itself when the service is back.
+- When a service stops answering, its tab is replaced by the "not loaded" page, so unsaved page
+  state (a half-filled form, for example) is lost. The tab reloads by itself when the service is
+  back.
 - Links that open a new window (`target="_blank"`) are ignored; devusher has a single window.
 - The address bar is display only: devusher never navigates to a URL you type.
 - Cookies with an expiry date are kept between runs.
