@@ -1,4 +1,5 @@
 use super::*;
+use crate::text::MAX_SHOWN_CHARS as MAX_LOGGED_CHARS;
 use std::path::PathBuf;
 
 fn service(name: &str, group: Option<&str>) -> Service {

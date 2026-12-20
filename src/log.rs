@@ -13,10 +13,7 @@ use crate::config::Service;
 use crate::groups::sections;
 use crate::health::Status;
 use crate::ipc::{Ignored, Source};
-
-/// Most characters of an ignored message that are logged, counted after
-/// escaping. Longer messages are cut and end with `...`.
-pub const MAX_LOGGED_CHARS: usize = 80;
+use crate::text::{sanitize, sanitize_path};
 
 /// Whether `--verbose` is on. Copied into whatever needs to log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,7 +35,8 @@ impl Logger {
     }
 }
 
-/// `loaded <path>: <n> services, <m> groups`.
+/// `loaded <path>: <n> services, <m> groups`, with the path passed through
+/// [`sanitize_path`] (escaped, not cut).
 pub fn config_loaded(path: &Path, services: &[Service]) -> String {
     let groups = sections(services)
         .iter()
@@ -46,7 +44,7 @@ pub fn config_loaded(path: &Path, services: &[Service]) -> String {
         .count();
     format!(
         "loaded {}: {}, {}",
-        path.display(),
+        sanitize_path(&path.display().to_string()),
         count(services.len(), "service", "services"),
         count(groups, "group", "groups")
     )
@@ -98,30 +96,6 @@ pub fn ignored_message(text: &str, sender: &str, ignored: Ignored) -> String {
         sanitize(text),
         ignored.reason()
     )
-}
-
-/// Makes text sent by a web page safe for a single log line: quotes,
-/// backslashes, control characters (newlines, escape sequences) and other
-/// invisible characters (bidi overrides) are escaped like Rust's `{:?}`, then
-/// the result is cut to `MAX_LOGGED_CHARS` without splitting an escape and
-/// marked with `...`.
-pub fn sanitize(text: &str) -> String {
-    let mut out = String::new();
-    let mut chars = 0;
-    for c in text.chars() {
-        let escaped: String = match c {
-            '\'' => "'".to_string(),
-            c => c.escape_debug().collect(),
-        };
-        let len = escaped.chars().count();
-        if chars + len > MAX_LOGGED_CHARS {
-            out.push_str("...");
-            break;
-        }
-        out.push_str(&escaped);
-        chars += len;
-    }
-    out
 }
 
 #[cfg(test)]

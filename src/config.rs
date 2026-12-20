@@ -2,23 +2,37 @@
 //!
 //! Everything here is pure (no GUI, no network) so it is unit tested.
 
+mod json;
+
 use std::fmt;
 use std::fs;
 use std::io;
 use std::path::Path;
 use std::time::Duration;
 
-use serde::Deserialize;
-
 use crate::health::{
-    is_https_url, parse_url_address, request_target, Check, Target, DEFAULT_HTTP_TIMEOUT,
+    is_https_url, parse_url_address, request_target, Check, Target, UrlError, DEFAULT_HTTP_TIMEOUT,
 };
+use crate::text::{has_control_characters, sanitize, sanitize_path};
+use json::Json;
 
 /// Default config file, relative to the working directory.
 pub const DEFAULT_CONFIG_PATH: &str = "./devusher.json";
 
 /// Accepted range of `timeout_ms`, in milliseconds.
 pub const TIMEOUT_MS_RANGE: std::ops::RangeInclusive<i64> = 100..=30_000;
+
+/// Every field a service may have, in the order of the README.
+pub const SERVICE_FIELDS: [&str; 8] = [
+    "name",
+    "group",
+    "url",
+    "tcp",
+    "check",
+    "path",
+    "timeout_ms",
+    "container",
+];
 
 /// A validated service, ready to be shown and checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,130 +67,240 @@ impl Service {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub services: Vec<Service>,
-    /// Problems that do not stop devusher, one line each (without the
-    /// `devusher: warning: ` prefix), printed to stderr once the config is
-    /// loaded.
+    /// Problems that do not stop devusher, one line each, starting with the
+    /// service (`service #1 "Web": ...`). Printed to stderr by
+    /// `warning_message` once the config is loaded.
     pub warnings: Vec<String>,
 }
 
-/// Everything that can be wrong with the config file. Each variant renders as
-/// a single, specific line.
+/// The service a problem is about: its 1-based position, and its name when
+/// it has a valid one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceRef {
+    /// 0-based; shown 1-based.
+    pub index: usize,
+    pub name: Option<String>,
+}
+
+impl fmt::Display for ServiceRef {
+    /// `service #2 "Web"`, or `service #2` without a valid name.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "service #{}", self.index + 1)?;
+        match &self.name {
+            Some(name) => write!(f, " \"{}\"", sanitize(name)),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Everything that can be wrong with the text of a config. Each variant
+/// renders as a single line, without the file (see `LoadError`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigError {
-    Read {
-        path: String,
-        kind: io::ErrorKind,
+    /// Nothing but whitespace. Rendered after the path: `<path> is empty...`.
+    Empty,
+    /// Rendered after the path: `<path> is not valid UTF-8`.
+    NotUtf8,
+    Syntax {
+        line: usize,
+        column: usize,
         reason: String,
     },
-    Parse(String),
+    NotAnObject {
+        found: &'static str,
+    },
+    UnknownRootField {
+        field: String,
+    },
+    DuplicateRootField {
+        field: String,
+    },
+    MissingServices,
+    ServicesNotAnArray,
     NoServices,
-    MissingName {
+    ServiceNotAnObject {
         index: usize,
     },
+    Service {
+        service: ServiceRef,
+        problem: Problem,
+    },
+}
+
+/// What is wrong inside one service.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Problem {
+    UnknownField(String),
+    DuplicateField(String),
+    MissingName,
+    /// `name`, `group`, `url`, `path` or `container` is not a string.
+    NotAString(&'static str),
+    /// `name` or `group` has a control character.
+    ControlCharacters(&'static str),
+    /// The name is already used by the service at this 0-based index.
     DuplicateName {
-        name: String,
+        first: usize,
     },
-    MissingTarget {
-        name: String,
-    },
-    BadUrl {
-        name: String,
-        reason: String,
-    },
-    BadPort {
-        name: String,
-    },
+    MissingTarget,
+    EmptyUrl,
+    BadUrl(UrlError),
+    BadPort,
     BadCheck {
-        name: String,
-        value: String,
+        found: Found,
     },
     /// `path`, `timeout_ms` or `container` with a `check` they do not apply to.
     NotForCheck {
-        name: String,
         field: &'static str,
         check: &'static str,
     },
-    HttpNeedsUrl {
-        name: String,
-    },
-    BadPath {
-        name: String,
-    },
-    BadTimeout {
-        name: String,
-    },
-    DockerNeedsContainer {
-        name: String,
-    },
-    BadContainer {
-        name: String,
-    },
+    HttpNeedsUrl,
+    BadPath,
+    BadTimeout,
+    DockerNeedsContainer,
+    BadContainer,
+}
+
+/// The value found where another one was expected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Found {
+    /// A string, shown escaped and cut.
+    Text(String),
+    /// Anything else, by its kind (`a number`, `an array`, ...).
+    Kind(&'static str),
 }
 
 impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ConfigError::Read { path, reason, .. } => write!(f, "cannot read {path}: {reason}"),
-            ConfigError::Parse(reason) => write!(f, "invalid config: {reason}"),
-            ConfigError::NoServices => write!(f, "invalid config: \"services\" must not be empty"),
-            ConfigError::MissingName { index } => write!(
+            ConfigError::Empty => write!(f, "is empty; expected {{\"services\": [...]}}"),
+            ConfigError::NotUtf8 => write!(f, "is not valid UTF-8"),
+            ConfigError::Syntax {
+                line,
+                column,
+                reason,
+            } => write!(f, "invalid JSON at line {line} column {column}: {reason}"),
+            ConfigError::NotAnObject { found } => write!(
                 f,
-                "invalid config: service #{} needs a non-empty \"name\"",
+                "the config must be a JSON object like {{\"services\": [...]}}, found {found}"
+            ),
+            ConfigError::UnknownRootField { field } => write!(
+                f,
+                "unknown field \"{}\" (the only field is \"services\")",
+                sanitize(field)
+            ),
+            ConfigError::DuplicateRootField { field } => {
+                write!(f, "duplicate field \"{}\"", sanitize(field))
+            }
+            ConfigError::MissingServices => write!(
+                f,
+                "the config needs a \"services\" array, like {{\"services\": [...]}}"
+            ),
+            ConfigError::ServicesNotAnArray => {
+                write!(f, "\"services\" must be an array of services")
+            }
+            ConfigError::NoServices => write!(f, "\"services\" must not be empty"),
+            ConfigError::ServiceNotAnObject { index } => write!(
+                f,
+                "service #{} must be an object like {{\"name\": \"...\", \"url\": \"...\"}}",
                 index + 1
             ),
-            ConfigError::DuplicateName { name } => {
-                write!(f, "invalid config: duplicate service name \"{name}\"")
+            ConfigError::Service { service, problem } => write!(f, "{service}: {problem}"),
+        }
+    }
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Problem::UnknownField(field) => write!(
+                f,
+                "unknown field \"{}\" (known fields: {})",
+                sanitize(field),
+                SERVICE_FIELDS.join(", ")
+            ),
+            Problem::DuplicateField(field) => write!(f, "duplicate field \"{}\"", sanitize(field)),
+            Problem::MissingName => write!(f, "needs a non-empty \"name\""),
+            Problem::NotAString(field) => write!(f, "\"{field}\" must be a string"),
+            Problem::ControlCharacters(field) => {
+                write!(f, "\"{field}\" must not contain control characters")
             }
-            ConfigError::MissingTarget { name } => write!(
-                f,
-                "invalid config: service \"{name}\" needs a \"url\" or a \"tcp\" port"
-            ),
-            ConfigError::BadUrl { name, reason } => {
-                write!(f, "invalid config: service \"{name}\": {reason}")
+            Problem::DuplicateName { first } => {
+                write!(f, "\"name\" is already used by service #{}", first + 1)
             }
-            ConfigError::BadPort { name } => write!(
+            Problem::MissingTarget => write!(f, "needs a \"url\" or a \"tcp\" port"),
+            Problem::EmptyUrl => write!(f, "\"url\" must not be empty"),
+            Problem::BadUrl(err) => write!(f, "\"url\" is invalid: {err}"),
+            Problem::BadPort => write!(
                 f,
-                "invalid config: service \"{name}\": \"tcp\" must be a port between 1 and 65535"
+                "\"tcp\" must be a port number between 1 and 65535 (the host is always localhost)"
             ),
-            ConfigError::BadCheck { name, value } => write!(
+            Problem::BadCheck { found } => {
+                write!(
+                    f,
+                    "\"check\" must be one of \"tcp\", \"http\", \"docker\", \"none\" (found "
+                )?;
+                match found {
+                    Found::Text(text) => write!(f, "\"{}\")", sanitize(text)),
+                    Found::Kind(kind) => write!(f, "{kind})"),
+                }
+            }
+            Problem::NotForCheck { field, check } => {
+                write!(f, "\"{field}\" only applies to check \"{check}\"")
+            }
+            Problem::HttpNeedsUrl => write!(f, "check \"http\" needs a \"url\""),
+            Problem::BadPath => write!(
                 f,
-                "invalid config: service \"{name}\": unknown \"check\" value \"{value}\" \
-                 (expected \"tcp\", \"http\", \"docker\" or \"none\")"
+                "\"path\" must start with \"/\" and contain no whitespace or control characters"
             ),
-            ConfigError::NotForCheck { name, field, check } => write!(
+            Problem::BadTimeout => write!(
                 f,
-                "invalid config: service \"{name}\": \"{field}\" only applies to check \"{check}\""
-            ),
-            ConfigError::HttpNeedsUrl { name } => write!(
-                f,
-                "invalid config: service \"{name}\": check \"http\" needs a \"url\""
-            ),
-            ConfigError::BadPath { name } => write!(
-                f,
-                "invalid config: service \"{name}\": \"path\" must start with \"/\" and \
-                 contain no whitespace or control characters"
-            ),
-            ConfigError::BadTimeout { name } => write!(
-                f,
-                "invalid config: service \"{name}\": \"timeout_ms\" must be an integer \
-                 between {} and {}",
+                "\"timeout_ms\" must be an integer between {} and {}",
                 TIMEOUT_MS_RANGE.start(),
                 TIMEOUT_MS_RANGE.end()
             ),
-            ConfigError::DockerNeedsContainer { name } => write!(
+            Problem::DockerNeedsContainer => write!(f, "check \"docker\" needs a \"container\""),
+            Problem::BadContainer => write!(
                 f,
-                "invalid config: service \"{name}\": check \"docker\" needs a \"container\""
-            ),
-            ConfigError::BadContainer { name } => write!(
-                f,
-                "invalid config: service \"{name}\": \"container\" must be a container name \
-                 (a letter or digit, then letters, digits, \"_\", \".\" or \"-\")"
+                "\"container\" must be a container name (a letter or digit, then letters, \
+                 digits, \"_\", \".\" or \"-\")"
             ),
         }
     }
 }
 
 impl std::error::Error for ConfigError {}
+
+/// Why `Config::load` failed: the file could not be read, or its contents
+/// are not a valid config. Renders as a single line naming the file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoadError {
+    Read {
+        path: String,
+        kind: io::ErrorKind,
+        reason: String,
+    },
+    Invalid {
+        path: String,
+        error: ConfigError,
+    },
+}
+
+impl fmt::Display for LoadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LoadError::Read { path, reason, .. } => {
+                write!(f, "cannot read {}: {reason}", sanitize_path(path))
+            }
+            LoadError::Invalid {
+                path,
+                error: error @ (ConfigError::Empty | ConfigError::NotUtf8),
+            } => write!(f, "{} {error}", sanitize_path(path)),
+            LoadError::Invalid { path, error } => write!(f, "{}: {error}", sanitize_path(path)),
+        }
+    }
+}
+
+impl std::error::Error for LoadError {}
 
 /// True when the user did not name a config (we fell back to
 /// `DEFAULT_CONFIG_PATH`) and that default file does not exist. Every other
@@ -185,12 +309,13 @@ pub fn is_missing_default_config(explicit_path: bool, kind: io::ErrorKind) -> bo
     !explicit_path && kind == io::ErrorKind::NotFound
 }
 
-/// The text printed (after the `devusher: ` prefix) when loading fails.
-pub fn load_error_message(err: &ConfigError, explicit_path: bool) -> String {
+/// The text printed (after the `devusher: ` prefix) when loading fails. Only
+/// the missing default config takes two lines; the second is indented.
+pub fn load_error_message(err: &LoadError, explicit_path: bool) -> String {
     match err {
-        ConfigError::Read { kind, .. } if is_missing_default_config(explicit_path, *kind) => {
+        LoadError::Read { kind, .. } if is_missing_default_config(explicit_path, *kind) => {
             format!(
-                "no config found at {DEFAULT_CONFIG_PATH}\n\
+                "no config found at {DEFAULT_CONFIG_PATH}\n  \
                  Create one (see the README) or pass a path: devusher path/to/devusher.json"
             )
         }
@@ -198,23 +323,10 @@ pub fn load_error_message(err: &ConfigError, explicit_path: bool) -> String {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawConfig {
-    services: Vec<RawService>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawService {
-    name: Option<String>,
-    group: Option<String>,
-    url: Option<String>,
-    tcp: Option<i64>,
-    check: Option<String>,
-    path: Option<String>,
-    timeout_ms: Option<i64>,
-    container: Option<String>,
+/// The text printed (after the `devusher: warning: ` prefix) for one of
+/// `Config::warnings`.
+pub fn warning_message(path: &Path, warning: &str) -> String {
+    format!("{}: {warning}", sanitize_path(&path.display().to_string()))
 }
 
 /// The `check` field.
@@ -238,34 +350,75 @@ pub fn is_local_host(host: &str) -> bool {
 
 impl Config {
     /// Reads and validates the config file at `path`.
-    pub fn load(path: &Path) -> Result<Config, ConfigError> {
-        let text = fs::read_to_string(path).map_err(|err| ConfigError::Read {
-            path: path.display().to_string(),
+    pub fn load(path: &Path) -> Result<Config, LoadError> {
+        let shown = path.display().to_string();
+        let bytes = fs::read(path).map_err(|err| LoadError::Read {
+            path: shown.clone(),
             kind: err.kind(),
             reason: err.to_string(),
         })?;
-        Config::from_json(&text)
+        let invalid = |error| LoadError::Invalid {
+            path: shown.clone(),
+            error,
+        };
+        let text = String::from_utf8(bytes).map_err(|_| invalid(ConfigError::NotUtf8))?;
+        Config::from_json(&text).map_err(invalid)
     }
 
-    /// Parses and validates a config document.
+    /// Parses and validates a config document. A leading UTF-8 BOM is
+    /// skipped.
     pub fn from_json(text: &str) -> Result<Config, ConfigError> {
-        let raw: RawConfig =
-            serde_json::from_str(text).map_err(|err| ConfigError::Parse(err.to_string()))?;
-        if raw.services.is_empty() {
-            return Err(ConfigError::NoServices);
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        if text.chars().all(|c| matches!(c, ' ' | '\t' | '\n' | '\r')) {
+            return Err(ConfigError::Empty);
         }
+        let root = json::parse(text).map_err(|err| ConfigError::Syntax {
+            line: err.line(),
+            column: err.column(),
+            reason: json::syntax_reason(&err),
+        })?;
 
-        let mut services: Vec<Service> = Vec::with_capacity(raw.services.len());
+        let raw_services = services_array(root)?;
+        let mut services: Vec<Service> = Vec::with_capacity(raw_services.len());
         let mut warnings = Vec::new();
-        for (index, raw_service) in raw.services.into_iter().enumerate() {
+        for (index, raw_service) in raw_services.iter().enumerate() {
             let (service, warning) = validate_service(index, raw_service)?;
-            if services.iter().any(|s| s.name == service.name) {
-                return Err(ConfigError::DuplicateName { name: service.name });
+            if let Some(first) = services.iter().position(|s| s.name == service.name) {
+                return Err(ConfigError::Service {
+                    service: ServiceRef {
+                        index,
+                        name: Some(service.name),
+                    },
+                    problem: Problem::DuplicateName { first },
+                });
             }
             services.push(service);
             warnings.extend(warning);
         }
         Ok(Config { services, warnings })
+    }
+}
+
+/// The non-empty `services` array of the root object.
+fn services_array(root: Json) -> Result<Vec<Json>, ConfigError> {
+    let Json::Object(entries) = root else {
+        return Err(ConfigError::NotAnObject { found: root.kind() });
+    };
+    let mut services = None;
+    for (field, value) in entries {
+        if field != "services" {
+            return Err(ConfigError::UnknownRootField { field });
+        }
+        if services.is_some() {
+            return Err(ConfigError::DuplicateRootField { field });
+        }
+        services = Some(value);
+    }
+    match services {
+        None => Err(ConfigError::MissingServices),
+        Some(Json::Array(items)) if items.is_empty() => Err(ConfigError::NoServices),
+        Some(Json::Array(items)) => Ok(items),
+        Some(_) => Err(ConfigError::ServicesNotAnArray),
     }
 }
 
@@ -283,69 +436,135 @@ pub fn is_valid_check_path(path: &str) -> bool {
     path.starts_with('/') && !path.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
+/// The trimmed name, when it is a non-empty string without control
+/// characters.
+fn valid_name(value: Option<&Json>) -> Option<&str> {
+    match value {
+        Some(Json::String(name)) => {
+            let name = name.trim();
+            (!name.is_empty() && !has_control_characters(name)).then_some(name)
+        }
+        _ => None,
+    }
+}
+
+/// A `tcp` port in 1..=65535. Anything else (a string, a fraction, a number
+/// out of range) is `None`.
+fn tcp_port(value: &Json) -> Option<u16> {
+    match value {
+        Json::Integer(port) => u16::try_from(*port).ok().filter(|port| *port != 0),
+        _ => None,
+    }
+}
+
 /// Validates one service. Returns it with an optional warning line.
-fn validate_service(
-    index: usize,
-    raw: RawService,
-) -> Result<(Service, Option<String>), ConfigError> {
-    let name = match raw.name.as_deref().map(str::trim) {
-        Some(name) if !name.is_empty() => name.to_string(),
-        _ => return Err(ConfigError::MissingName { index }),
+fn validate_service(index: usize, raw: &Json) -> Result<(Service, Option<String>), ConfigError> {
+    let Json::Object(entries) = raw else {
+        return Err(ConfigError::ServiceNotAnObject { index });
+    };
+    // The first value of a field; `null` is the same as leaving it out.
+    let field = |key: &str| {
+        entries
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, value)| value)
+            .filter(|value| **value != Json::Null)
+    };
+    let service_ref = ServiceRef {
+        index,
+        name: valid_name(field("name")).map(str::to_string),
+    };
+    let fail = |problem| ConfigError::Service {
+        service: service_ref.clone(),
+        problem,
     };
 
+    let mut seen: Vec<&str> = Vec::with_capacity(entries.len());
+    for (key, _) in entries {
+        if !SERVICE_FIELDS.contains(&key.as_str()) {
+            return Err(fail(Problem::UnknownField(key.clone())));
+        }
+        if seen.contains(&key.as_str()) {
+            return Err(fail(Problem::DuplicateField(key.clone())));
+        }
+        seen.push(key);
+    }
+
+    let string = |key: &'static str| match field(key) {
+        None => Ok(None),
+        Some(Json::String(text)) => Ok(Some(text.as_str())),
+        Some(_) => Err(fail(Problem::NotAString(key))),
+    };
+
+    let name = match field("name") {
+        None => return Err(fail(Problem::MissingName)),
+        Some(Json::String(name)) if name.trim().is_empty() => {
+            return Err(fail(Problem::MissingName))
+        }
+        Some(Json::String(name)) if has_control_characters(name.trim()) => {
+            return Err(fail(Problem::ControlCharacters("name")))
+        }
+        Some(Json::String(name)) => name.trim().to_string(),
+        Some(_) => return Err(fail(Problem::NotAString("name"))),
+    };
+
+    let group = string("group")?;
+    if group.is_some_and(|group| has_control_characters(group.trim())) {
+        return Err(fail(Problem::ControlCharacters("group")));
+    }
+    let url = string("url")?;
+    let tcp = field("tcp");
+    let kind = match field("check") {
+        None => None,
+        Some(Json::String(check)) => match check.as_str() {
+            "tcp" => Some(CheckKind::Tcp),
+            "http" => Some(CheckKind::Http),
+            "docker" => Some(CheckKind::Docker),
+            "none" => Some(CheckKind::None),
+            other => {
+                return Err(fail(Problem::BadCheck {
+                    found: Found::Text(other.to_string()),
+                }))
+            }
+        },
+        Some(other) => {
+            return Err(fail(Problem::BadCheck {
+                found: Found::Kind(other.kind()),
+            }))
+        }
+    };
+    let path = string("path")?;
+    let timeout_ms = field("timeout_ms");
+    let container = string("container")?;
+
     // A Docker check needs neither: the container is the target.
-    if raw.url.is_none() && raw.tcp.is_none() && raw.check.as_deref() != Some("docker") {
-        return Err(ConfigError::MissingTarget { name });
+    if url.is_none() && tcp.is_none() && kind != Some(CheckKind::Docker) {
+        return Err(fail(Problem::MissingTarget));
     }
 
     // `url` is validated even when `tcp` or `check: "none"` makes it irrelevant
     // for health, because a service with a `url` gets a tab.
-    let url_target = match &raw.url {
-        Some(url) => Some(parse_url_address(url).map_err(|err| ConfigError::BadUrl {
-            name: name.clone(),
-            reason: err.to_string(),
-        })?),
+    let url_target = match url {
+        Some("") => return Err(fail(Problem::EmptyUrl)),
+        Some(url) => Some(parse_url_address(url).map_err(|err| fail(Problem::BadUrl(err)))?),
         None => None,
     };
 
-    let tcp_port = match raw.tcp {
-        Some(port) => Some(
-            u16::try_from(port)
-                .ok()
-                .filter(|port| *port != 0)
-                .ok_or_else(|| ConfigError::BadPort { name: name.clone() })?,
-        ),
+    let tcp_port = match tcp {
+        Some(value) => Some(tcp_port(value).ok_or_else(|| fail(Problem::BadPort))?),
         None => None,
     };
 
-    let kind = match raw.check.as_deref() {
-        None => None,
-        Some("tcp") => Some(CheckKind::Tcp),
-        Some("http") => Some(CheckKind::Http),
-        Some("docker") => Some(CheckKind::Docker),
-        Some("none") => Some(CheckKind::None),
-        Some(other) => {
-            return Err(ConfigError::BadCheck {
-                name,
-                value: other.to_string(),
-            })
-        }
-    };
-
-    let not_for_check = |field, check| ConfigError::NotForCheck {
-        name: name.clone(),
-        field,
-        check,
-    };
+    let not_for_check = |field, check| fail(Problem::NotForCheck { field, check });
     if kind != Some(CheckKind::Http) {
-        if raw.path.is_some() {
+        if path.is_some() {
             return Err(not_for_check("path", "http"));
         }
-        if raw.timeout_ms.is_some() {
+        if timeout_ms.is_some() {
             return Err(not_for_check("timeout_ms", "http"));
         }
     }
-    if kind != Some(CheckKind::Docker) && raw.container.is_some() {
+    if kind != Some(CheckKind::Docker) && container.is_some() {
         return Err(not_for_check("container", "docker"));
     }
 
@@ -361,46 +580,46 @@ fn validate_service(
                 .map(Check::Tcp),
         },
         Some(CheckKind::Http) => {
-            let (Some(url), Some(target)) = (raw.url.as_deref(), url_target) else {
-                return Err(ConfigError::HttpNeedsUrl { name });
+            let (Some(url), Some(target)) = (url, url_target) else {
+                return Err(fail(Problem::HttpNeedsUrl));
             };
-            if raw.path.as_deref().is_some_and(|p| !is_valid_check_path(p)) {
-                return Err(ConfigError::BadPath { name });
+            if path.is_some_and(|p| !is_valid_check_path(p)) {
+                return Err(fail(Problem::BadPath));
             }
-            let timeout = match raw.timeout_ms {
+            let timeout = match timeout_ms {
                 None => DEFAULT_HTTP_TIMEOUT,
-                Some(ms) if TIMEOUT_MS_RANGE.contains(&ms) => {
+                Some(Json::Integer(ms)) if TIMEOUT_MS_RANGE.contains(ms) => {
                     Duration::from_millis(ms.unsigned_abs())
                 }
-                Some(_) => return Err(ConfigError::BadTimeout { name }),
+                Some(_) => return Err(fail(Problem::BadTimeout)),
             };
             if is_https_url(url) {
                 warning = Some(format!(
-                    "service \"{name}\": check \"http\" does not support https:// yet; \
+                    "{service_ref}: check \"http\" does not support https:// yet; \
                      checking the port with tcp instead"
                 ));
                 Some(Check::Tcp(target))
             } else {
                 Some(Check::Http {
                     target,
-                    path: request_target(url, raw.path.as_deref()),
+                    path: request_target(url, path),
                     timeout,
                 })
             }
         }
-        Some(CheckKind::Docker) => match raw.container {
-            None => return Err(ConfigError::DockerNeedsContainer { name }),
-            Some(container) if is_valid_container_name(&container) => {
-                Some(Check::Docker { container })
-            }
-            Some(_) => return Err(ConfigError::BadContainer { name }),
+        Some(CheckKind::Docker) => match container {
+            None => return Err(fail(Problem::DockerNeedsContainer)),
+            Some(container) if is_valid_container_name(container) => Some(Check::Docker {
+                container: container.to_string(),
+            }),
+            Some(_) => return Err(fail(Problem::BadContainer)),
         },
     };
 
     let service = Service {
         name,
-        group: raw.group,
-        url: raw.url,
+        group: group.map(str::to_string),
+        url: url.map(str::to_string),
         tcp: tcp_port,
         health,
     };

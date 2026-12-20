@@ -27,9 +27,34 @@ fn docker(container: &str) -> Option<Check> {
     })
 }
 
-/// The error message for a one-service config.
-fn error(service_json: &str) -> String {
-    one(service_json).unwrap_err().to_string()
+/// A problem in the service at `index`, which has this valid name (or none).
+fn at(index: usize, name: Option<&str>, problem: Problem) -> ConfigError {
+    ConfigError::Service {
+        service: ServiceRef {
+            index,
+            name: name.map(str::to_string),
+        },
+        problem,
+    }
+}
+
+/// A problem in the first service, named "A".
+fn in_a(problem: Problem) -> ConfigError {
+    at(0, Some("A"), problem)
+}
+
+/// The whole message for a document, as `load` renders it for `x.json`.
+fn message(json: &str) -> String {
+    LoadError::Invalid {
+        path: "x.json".into(),
+        error: parse(json).unwrap_err(),
+    }
+    .to_string()
+}
+
+/// The whole message for a one-service config.
+fn service_message(service_json: &str) -> String {
+    message(&format!(r#"{{"services":[{service_json}]}}"#))
 }
 
 #[test]
@@ -55,21 +80,26 @@ fn parses_a_typical_config() {
 
 #[test]
 fn rejects_invalid_json() {
-    assert!(matches!(parse("{"), Err(ConfigError::Parse(_))));
-    assert!(matches!(parse("[]"), Err(ConfigError::Parse(_))));
-    assert!(matches!(parse("{}"), Err(ConfigError::Parse(_))));
+    assert!(matches!(parse("{"), Err(ConfigError::Syntax { .. })));
+    assert_eq!(
+        parse("[]"),
+        Err(ConfigError::NotAnObject { found: "an array" })
+    );
+    assert_eq!(parse("{}"), Err(ConfigError::MissingServices));
 }
 
 #[test]
 fn rejects_unknown_fields() {
-    assert!(matches!(
+    assert_eq!(
         parse(r#"{"services":[],"extra":1}"#),
-        Err(ConfigError::Parse(_))
-    ));
-    assert!(matches!(
+        Err(ConfigError::UnknownRootField {
+            field: "extra".into()
+        })
+    );
+    assert_eq!(
         one(r#"{"name":"A","url":"http://localhost","chek":"none"}"#),
-        Err(ConfigError::Parse(_))
-    ));
+        Err(in_a(Problem::UnknownField("chek".into())))
+    );
 }
 
 #[test]
@@ -79,31 +109,26 @@ fn rejects_empty_services() {
 
 #[test]
 fn rejects_missing_or_empty_name() {
-    assert_eq!(
-        one(r#"{"url":"http://localhost"}"#),
-        Err(ConfigError::MissingName { index: 0 })
-    );
-    assert_eq!(
-        one(r#"{"name":"","url":"http://localhost"}"#),
-        Err(ConfigError::MissingName { index: 0 })
-    );
-    assert_eq!(
-        one(r#"{"name":"   ","url":"http://localhost"}"#),
-        Err(ConfigError::MissingName { index: 0 })
-    );
+    for name in ["", r#","name":"""#, r#","name":"   ""#, r#","name":null"#] {
+        assert_eq!(
+            one(&format!(r#"{{"url":"http://localhost"{name}}}"#)),
+            Err(at(0, None, Problem::MissingName)),
+            "{name}"
+        );
+    }
 }
 
 #[test]
 fn reports_the_position_of_the_nameless_service() {
     let err = parse(r#"{"services":[{"name":"A","tcp":1},{"tcp":2}]}"#).unwrap_err();
-    assert_eq!(err, ConfigError::MissingName { index: 1 });
+    assert_eq!(err, at(1, None, Problem::MissingName));
     assert!(err.to_string().contains("#2"));
 }
 
 #[test]
 fn rejects_duplicate_names() {
     let err = parse(r#"{"services":[{"name":"A","tcp":1},{"name":"A","tcp":2}]}"#).unwrap_err();
-    assert_eq!(err, ConfigError::DuplicateName { name: "A".into() });
+    assert_eq!(err, at(1, Some("A"), Problem::DuplicateName { first: 0 }));
 }
 
 #[test]
@@ -114,13 +139,14 @@ fn names_are_stored_trimmed() {
 
 #[test]
 fn rejects_names_that_are_duplicates_after_trimming() {
+    let duplicate = at(1, Some("API"), Problem::DuplicateName { first: 0 });
     let err =
         parse(r#"{"services":[{"name":"API","tcp":1},{"name":" API ","tcp":2}]}"#).unwrap_err();
-    assert_eq!(err, ConfigError::DuplicateName { name: "API".into() });
+    assert_eq!(err, duplicate);
 
     let err =
         parse(r#"{"services":[{"name":"API  ","tcp":1},{"name":"\tAPI","tcp":2}]}"#).unwrap_err();
-    assert_eq!(err, ConfigError::DuplicateName { name: "API".into() });
+    assert_eq!(err, duplicate);
 }
 
 #[test]
@@ -135,13 +161,10 @@ fn names_are_case_sensitive_for_uniqueness() {
 
 #[test]
 fn requires_url_or_tcp() {
-    assert_eq!(
-        one(r#"{"name":"A"}"#),
-        Err(ConfigError::MissingTarget { name: "A".into() })
-    );
+    assert_eq!(one(r#"{"name":"A"}"#), Err(in_a(Problem::MissingTarget)));
     assert_eq!(
         one(r#"{"name":"A","check":"none"}"#),
-        Err(ConfigError::MissingTarget { name: "A".into() })
+        Err(in_a(Problem::MissingTarget))
     );
 }
 
@@ -154,36 +177,44 @@ fn rejects_bad_url_schemes() {
         "localhost:3000",
     ] {
         let err = one(&format!(r#"{{"name":"A","url":"{url}"}}"#)).unwrap_err();
-        assert!(matches!(err, ConfigError::BadUrl { .. }), "{url}");
+        assert_eq!(
+            err,
+            in_a(Problem::BadUrl(UrlError::UnsupportedScheme)),
+            "{url}"
+        );
     }
 }
 
 #[test]
 fn rejects_urls_without_a_host_or_with_a_bad_port() {
-    assert!(matches!(
+    assert_eq!(
         one(r#"{"name":"A","url":"http://"}"#),
-        Err(ConfigError::BadUrl { .. })
-    ));
-    assert!(matches!(
+        Err(in_a(Problem::BadUrl(UrlError::InvalidHost)))
+    );
+    assert_eq!(
         one(r#"{"name":"A","url":"http://localhost:99999"}"#),
-        Err(ConfigError::BadUrl { .. })
-    ));
+        Err(in_a(Problem::BadUrl(UrlError::InvalidPort)))
+    );
 }
 
 #[test]
 fn rejects_bad_tcp_ports() {
-    for port in ["0", "-1", "65536", "99999999999"] {
+    for port in [
+        "0",
+        "-1",
+        "65536",
+        "99999999999",
+        "99999999999999999999",
+        r#""80""#,
+        "80.5",
+        "80.0",
+        "8e1",
+        "true",
+        "[80]",
+    ] {
         let err = one(&format!(r#"{{"name":"A","tcp":{port}}}"#)).unwrap_err();
-        assert_eq!(err, ConfigError::BadPort { name: "A".into() }, "{port}");
+        assert_eq!(err, in_a(Problem::BadPort), "{port}");
     }
-    assert!(matches!(
-        one(r#"{"name":"A","tcp":"80"}"#),
-        Err(ConfigError::Parse(_))
-    ));
-    assert!(matches!(
-        one(r#"{"name":"A","tcp":80.5}"#),
-        Err(ConfigError::Parse(_))
-    ));
     assert!(one(r#"{"name":"A","tcp":65535}"#).is_ok());
     assert!(one(r#"{"name":"A","tcp":1}"#).is_ok());
 }
@@ -197,10 +228,9 @@ fn rejects_unknown_check_values() {
         .unwrap_err();
         assert_eq!(
             err,
-            ConfigError::BadCheck {
-                name: "A".into(),
-                value: value.into()
-            }
+            in_a(Problem::BadCheck {
+                found: Found::Text(value.into())
+            })
         );
     }
 }
@@ -333,35 +363,68 @@ fn group_is_optional_and_kept() {
 
 #[test]
 fn error_messages_are_single_line_and_specific() {
-    let errors = [
+    let mut errors = vec![
+        ConfigError::Empty,
+        ConfigError::NotUtf8,
+        ConfigError::Syntax {
+            line: 1,
+            column: 2,
+            reason: "trailing comma".into(),
+        },
+        ConfigError::NotAnObject { found: "null" },
+        ConfigError::UnknownRootField { field: "x".into() },
+        ConfigError::DuplicateRootField {
+            field: "services".into(),
+        },
+        ConfigError::MissingServices,
+        ConfigError::ServicesNotAnArray,
         ConfigError::NoServices,
-        ConfigError::MissingName { index: 3 },
-        ConfigError::DuplicateName { name: "A".into() },
-        ConfigError::MissingTarget { name: "A".into() },
-        ConfigError::BadPort { name: "A".into() },
-        ConfigError::BadCheck {
-            name: "A".into(),
-            value: "x".into(),
+        ConfigError::ServiceNotAnObject { index: 0 },
+    ];
+    let problems = [
+        Problem::UnknownField("x".into()),
+        Problem::DuplicateField("name".into()),
+        Problem::MissingName,
+        Problem::NotAString("url"),
+        Problem::ControlCharacters("name"),
+        Problem::DuplicateName { first: 0 },
+        Problem::MissingTarget,
+        Problem::EmptyUrl,
+        Problem::BadUrl(UrlError::InvalidHost),
+        Problem::BadPort,
+        Problem::BadCheck {
+            found: Found::Kind("a number"),
         },
-        ConfigError::BadUrl {
-            name: "A".into(),
-            reason: "nope".into(),
-        },
-        ConfigError::NotForCheck {
-            name: "A".into(),
+        Problem::NotForCheck {
             field: "path",
             check: "http",
         },
-        ConfigError::HttpNeedsUrl { name: "A".into() },
-        ConfigError::BadPath { name: "A".into() },
-        ConfigError::BadTimeout { name: "A".into() },
-        ConfigError::DockerNeedsContainer { name: "A".into() },
-        ConfigError::BadContainer { name: "A".into() },
+        Problem::HttpNeedsUrl,
+        Problem::BadPath,
+        Problem::BadTimeout,
+        Problem::DockerNeedsContainer,
+        Problem::BadContainer,
     ];
+    errors.extend(problems.iter().map(|p| at(3, Some("A"), p.clone())));
+    errors.extend(problems.iter().map(|p| at(3, None, p.clone())));
     for err in errors {
-        let text = err.to_string();
+        let text = LoadError::Invalid {
+            path: "x.json".into(),
+            error: err.clone(),
+        }
+        .to_string();
         assert!(!text.contains('\n'), "{text}");
-        assert!(text.starts_with("invalid config: "), "{text}");
+        assert!(text.starts_with("x.json"), "{text}");
+        for leak in ["Raw", "i64", "sequence", "map", "struct", "`"] {
+            assert!(!text.contains(leak), "{leak}: {text}");
+        }
+        if let ConfigError::Service { service, .. } = &err {
+            let prefix = match &service.name {
+                Some(name) => format!("x.json: service #4 \"{name}\": "),
+                None => "x.json: service #4: ".to_string(),
+            };
+            assert!(text.starts_with(&prefix), "{text}");
+        }
     }
 }
 
@@ -379,8 +442,8 @@ fn only_a_missing_default_config_gets_the_friendly_message() {
     ));
 }
 
-fn read_error(path: &str, kind: io::ErrorKind) -> ConfigError {
-    ConfigError::Read {
+fn read_error(path: &str, kind: io::ErrorKind) -> LoadError {
+    LoadError::Read {
         path: path.into(),
         kind,
         reason: "boom".into(),
@@ -392,7 +455,7 @@ fn missing_default_config_message_explains_how_to_fix_it() {
     let err = read_error(DEFAULT_CONFIG_PATH, io::ErrorKind::NotFound);
     assert_eq!(
         load_error_message(&err, false),
-        "no config found at ./devusher.json\n\
+        "no config found at ./devusher.json\n  \
          Create one (see the README) or pass a path: devusher path/to/devusher.json"
     );
 }
@@ -409,14 +472,20 @@ fn other_read_failures_keep_the_original_message() {
         load_error_message(&explicit, true),
         "cannot read nope.json: boom"
     );
-    let parse = ConfigError::Parse("bad".into());
-    assert_eq!(load_error_message(&parse, false), "invalid config: bad");
+    let invalid = LoadError::Invalid {
+        path: DEFAULT_CONFIG_PATH.into(),
+        error: ConfigError::NoServices,
+    };
+    assert_eq!(
+        load_error_message(&invalid, false),
+        r#"./devusher.json: "services" must not be empty"#
+    );
 }
 
 #[test]
 fn load_reports_a_missing_file() {
     let err = Config::load(Path::new("/definitely/not/here/devusher.json")).unwrap_err();
-    assert!(matches!(err, ConfigError::Read { .. }));
+    assert!(matches!(err, LoadError::Read { .. }));
     assert!(err
         .to_string()
         .starts_with("cannot read /definitely/not/here"));
@@ -518,40 +587,39 @@ fn timeout_ms_bounds() {
         .unwrap();
         assert_eq!(service.health, http("localhost", 1, "/", expected), "{ms}");
     }
-    for ms in ["99", "30001", "0", "-5", "99999999999"] {
+    for ms in [
+        "99",
+        "30001",
+        "0",
+        "-5",
+        "99999999999",
+        "99999999999999999999",
+        r#""2000""#,
+        "2000.5",
+        "2000.0",
+        "true",
+        "[2000]",
+    ] {
         let json = format!(
             r#"{{"name":"A","url":"http://localhost:1","check":"http","timeout_ms":{ms}}}"#
         );
-        assert_eq!(
-            one(&json),
-            Err(ConfigError::BadTimeout { name: "A".into() }),
-            "{ms}"
-        );
+        assert_eq!(one(&json), Err(in_a(Problem::BadTimeout)), "{ms}");
     }
-    for ms in [r#""2000""#, "2000.5", "null"] {
-        let json = format!(
-            r#"{{"name":"A","url":"http://localhost:1","check":"http","timeout_ms":{ms}}}"#
-        );
-        let result = one(&json);
-        if ms == "null" {
-            // `null` is the same as leaving the field out.
-            assert_eq!(result.unwrap().health, http("localhost", 1, "/", 2000));
-        } else {
-            assert!(matches!(result, Err(ConfigError::Parse(_))), "{ms}");
-        }
-    }
+    // `null` is the same as leaving the field out.
+    let json = r#"{"name":"A","url":"http://localhost:1","check":"http","timeout_ms":null}"#;
+    assert_eq!(one(json).unwrap().health, http("localhost", 1, "/", 2000));
 }
 
 #[test]
 fn check_http_needs_a_url() {
     assert_eq!(
         one(r#"{"name":"A","tcp":3000,"check":"http"}"#),
-        Err(ConfigError::HttpNeedsUrl { name: "A".into() })
+        Err(in_a(Problem::HttpNeedsUrl))
     );
     // Without `url` and `tcp` the existing error comes first.
     assert_eq!(
         one(r#"{"name":"A","check":"http"}"#),
-        Err(ConfigError::MissingTarget { name: "A".into() })
+        Err(in_a(Problem::MissingTarget))
     );
 }
 
@@ -594,11 +662,16 @@ fn check_http_on_https_falls_back_to_tcp_with_one_warning() {
     assert_eq!(
         config.warnings,
         [
-            "service \"Secure\": check \"http\" does not support https:// yet; \
+            "service #1 \"Secure\": check \"http\" does not support https:// yet; \
              checking the port with tcp instead",
-            "service \"Remote\": check \"http\" does not support https:// yet; \
+            "service #3 \"Remote\": check \"http\" does not support https:// yet; \
              checking the port with tcp instead",
         ]
+    );
+    assert_eq!(
+        warning_message(Path::new("./devusher.json"), &config.warnings[0]),
+        "./devusher.json: service #1 \"Secure\": check \"http\" does not support https:// yet; \
+         checking the port with tcp instead"
     );
 }
 
@@ -612,11 +685,11 @@ fn configs_without_http_checks_have_no_warnings() {
 fn https_fallback_still_validates_path_and_timeout() {
     assert_eq!(
         one(r#"{"name":"A","url":"https://localhost","check":"http","path":"health"}"#),
-        Err(ConfigError::BadPath { name: "A".into() })
+        Err(in_a(Problem::BadPath))
     );
     assert_eq!(
         one(r#"{"name":"A","url":"https://localhost","check":"http","timeout_ms":1}"#),
-        Err(ConfigError::BadTimeout { name: "A".into() })
+        Err(in_a(Problem::BadTimeout))
     );
 }
 
@@ -633,11 +706,7 @@ fn rejects_bad_paths() {
     ] {
         let json =
             format!(r#"{{"name":"A","url":"http://localhost:1","check":"http","path":"{path}"}}"#);
-        assert_eq!(
-            one(&json),
-            Err(ConfigError::BadPath { name: "A".into() }),
-            "{path}"
-        );
+        assert_eq!(one(&json), Err(in_a(Problem::BadPath)), "{path}");
     }
     assert!(is_valid_check_path("/"));
     assert!(is_valid_check_path("/health?full=1&x=%20"));
@@ -666,13 +735,14 @@ fn check_docker_with_a_url_keeps_its_tab_and_ignores_the_tcp_port() {
 
 #[test]
 fn check_docker_needs_a_container() {
+    let needs_container = at(0, Some("D"), Problem::DockerNeedsContainer);
     assert_eq!(
         one(r#"{"name":"D","check":"docker"}"#),
-        Err(ConfigError::DockerNeedsContainer { name: "D".into() })
+        Err(needs_container.clone())
     );
     assert_eq!(
         one(r#"{"name":"D","url":"http://localhost:1","check":"docker"}"#),
-        Err(ConfigError::DockerNeedsContainer { name: "D".into() })
+        Err(needs_container)
     );
 }
 
@@ -690,14 +760,14 @@ fn container_names() {
         let json = format!(r#"{{"name":"D","check":"docker","container":"{name}"}}"#);
         assert_eq!(
             one(&json),
-            Err(ConfigError::BadContainer { name: "D".into() }),
+            Err(at(0, Some("D"), Problem::BadContainer)),
             "{name}"
         );
     }
-    assert!(matches!(
+    assert_eq!(
         one(r#"{"name":"D","check":"docker","container":5}"#),
-        Err(ConfigError::Parse(_))
-    ));
+        Err(at(0, Some("D"), Problem::NotAString("container")))
+    );
 }
 
 #[test]
@@ -713,11 +783,10 @@ fn path_and_timeout_only_apply_to_check_http() {
                 format!(r#"{{"name":"A","url":"http://localhost:1"{check},"{field}":{value}}}"#);
             assert_eq!(
                 one(&json),
-                Err(ConfigError::NotForCheck {
-                    name: "A".into(),
+                Err(in_a(Problem::NotForCheck {
                     field,
                     check: "http"
-                }),
+                })),
                 "{json}"
             );
         }
@@ -735,76 +804,546 @@ fn container_only_applies_to_check_docker() {
         let json = format!(r#"{{"name":"A","url":"http://localhost:1"{check},"container":"c"}}"#);
         assert_eq!(
             one(&json),
-            Err(ConfigError::NotForCheck {
-                name: "A".into(),
+            Err(in_a(Problem::NotForCheck {
                 field: "container",
                 check: "docker"
-            }),
+            })),
             "{json}"
         );
     }
 }
 
 #[test]
-fn new_error_messages() {
+fn validation_messages_name_the_file_the_service_and_the_field() {
+    for (service, expected) in [
+        (
+            r#"{"name":"X","url":"http://localhost:1","path":"/health"}"#,
+            r#"x.json: service #1 "X": "path" only applies to check "http""#,
+        ),
+        (
+            r#"{"name":"X","tcp":1,"check":"tcp","timeout_ms":500}"#,
+            r#"x.json: service #1 "X": "timeout_ms" only applies to check "http""#,
+        ),
+        (
+            r#"{"name":"X","url":"http://localhost:1","check":"http","container":"c"}"#,
+            r#"x.json: service #1 "X": "container" only applies to check "docker""#,
+        ),
+        (
+            r#"{"name":"X","tcp":1,"check":"http"}"#,
+            r#"x.json: service #1 "X": check "http" needs a "url""#,
+        ),
+        (
+            r#"{"name":"X","url":"http://localhost:1","check":"http","path":"health"}"#,
+            r#"x.json: service #1 "X": "path" must start with "/" and contain no whitespace or control characters"#,
+        ),
+        (
+            r#"{"name":"X","url":"http://localhost:1","check":"http","timeout_ms":50}"#,
+            r#"x.json: service #1 "X": "timeout_ms" must be an integer between 100 and 30000"#,
+        ),
+        (
+            r#"{"name":"X","check":"docker"}"#,
+            r#"x.json: service #1 "X": check "docker" needs a "container""#,
+        ),
+        (
+            r#"{"name":"X","check":"docker","container":"a/b"}"#,
+            r#"x.json: service #1 "X": "container" must be a container name (a letter or digit, then letters, digits, "_", "." or "-")"#,
+        ),
+        (
+            r#"{"name":"X","tcp":1,"check":"ping"}"#,
+            r#"x.json: service #1 "X": "check" must be one of "tcp", "http", "docker", "none" (found "ping")"#,
+        ),
+        (
+            r#"{"name":"X"}"#,
+            r#"x.json: service #1 "X": needs a "url" or a "tcp" port"#,
+        ),
+        (
+            r#"{"name":"X","tcp":0}"#,
+            r#"x.json: service #1 "X": "tcp" must be a port number between 1 and 65535 (the host is always localhost)"#,
+        ),
+        (
+            r#"{"name":"X","url":"ftp://x"}"#,
+            r#"x.json: service #1 "X": "url" is invalid: only http:// and https:// URLs are supported"#,
+        ),
+        (
+            r#"{"name":"X","url":"http://localhost:0"}"#,
+            r#"x.json: service #1 "X": "url" is invalid: the URL port must be a number between 1 and 65535"#,
+        ),
+        (
+            r#"{"url":"http://localhost"}"#,
+            r#"x.json: service #1: needs a non-empty "name""#,
+        ),
+    ] {
+        assert_eq!(service_message(service), expected, "{service}");
+    }
     assert_eq!(
-        error(r#"{"name":"X","url":"http://localhost:1","path":"/health"}"#),
-        r#"invalid config: service "X": "path" only applies to check "http""#
+        message(r#"{"services":[]}"#),
+        r#"x.json: "services" must not be empty"#
     );
     assert_eq!(
-        error(r#"{"name":"X","tcp":1,"check":"tcp","timeout_ms":500}"#),
-        r#"invalid config: service "X": "timeout_ms" only applies to check "http""#
-    );
-    assert_eq!(
-        error(r#"{"name":"X","url":"http://localhost:1","check":"http","container":"c"}"#),
-        r#"invalid config: service "X": "container" only applies to check "docker""#
-    );
-    assert_eq!(
-        error(r#"{"name":"X","tcp":1,"check":"http"}"#),
-        r#"invalid config: service "X": check "http" needs a "url""#
-    );
-    assert_eq!(
-        error(r#"{"name":"X","url":"http://localhost:1","check":"http","path":"health"}"#),
-        r#"invalid config: service "X": "path" must start with "/" and contain no whitespace or control characters"#
-    );
-    assert_eq!(
-        error(r#"{"name":"X","url":"http://localhost:1","check":"http","timeout_ms":50}"#),
-        r#"invalid config: service "X": "timeout_ms" must be an integer between 100 and 30000"#
-    );
-    assert_eq!(
-        error(r#"{"name":"X","check":"docker"}"#),
-        r#"invalid config: service "X": check "docker" needs a "container""#
-    );
-    assert_eq!(
-        error(r#"{"name":"X","check":"docker","container":"a/b"}"#),
-        r#"invalid config: service "X": "container" must be a container name (a letter or digit, then letters, digits, "_", "." or "-")"#
-    );
-    assert_eq!(
-        error(r#"{"name":"X","tcp":1,"check":"ping"}"#),
-        r#"invalid config: service "X": unknown "check" value "ping" (expected "tcp", "http", "docker" or "none")"#
+        message(r#"{"services":[{"name":"A","tcp":1},{"name":"B","tcp":2},{"name":"A","tcp":3}]}"#),
+        r#"x.json: service #3 "A": "name" is already used by service #1"#
     );
 }
 
 #[test]
-fn existing_error_messages_are_unchanged() {
+fn the_root_must_be_an_object() {
+    for (json, found) in [
+        ("[]", "an array"),
+        (r#"[{"services":[]}]"#, "an array"),
+        (r#""hello""#, "a string"),
+        ("42", "a number"),
+        ("4.2", "a number"),
+        ("null", "null"),
+        ("true", "a boolean"),
+    ] {
+        assert_eq!(
+            message(json),
+            format!(
+                r#"x.json: the config must be a JSON object like {{"services": [...]}}, found {found}"#
+            ),
+            "{json}"
+        );
+    }
+}
+
+#[test]
+fn arrays_never_stand_in_for_objects() {
     assert_eq!(
-        error(r#"{"name":"X"}"#),
-        r#"invalid config: service "X" needs a "url" or a "tcp" port"#
+        parse(r#"[[["Web",null,"http://localhost:3000",null,null,null,null,null]]]"#),
+        Err(ConfigError::NotAnObject { found: "an array" })
     );
     assert_eq!(
-        error(r#"{"name":"X","tcp":0}"#),
-        r#"invalid config: service "X": "tcp" must be a port between 1 and 65535"#
+        parse(r#"{"services":[["Web",null,null,5432,null,null,null,null]]}"#),
+        Err(ConfigError::ServiceNotAnObject { index: 0 })
+    );
+}
+
+#[test]
+fn an_empty_file_says_what_to_write() {
+    for text in ["", " ", "\n\n  \t\r\n", "\u{feff}", "\u{feff}  \n"] {
+        assert_eq!(parse(text), Err(ConfigError::Empty), "{text:?}");
+    }
+    assert_eq!(
+        message(""),
+        r#"x.json is empty; expected {"services": [...]}"#
+    );
+}
+
+#[test]
+fn services_must_be_a_non_empty_array() {
+    for value in ["{}", "null", r#""Web""#, "1", "true"] {
+        assert_eq!(
+            message(&format!(r#"{{"services":{value}}}"#)),
+            r#"x.json: "services" must be an array of services"#,
+            "{value}"
+        );
+    }
+    assert_eq!(
+        message("{}"),
+        r#"x.json: the config needs a "services" array, like {"services": [...]}"#
+    );
+}
+
+#[test]
+fn each_service_must_be_an_object() {
+    for value in [r#""Web""#, "42", "null", "true", r#"["Web"]"#] {
+        assert_eq!(
+            message(&format!(
+                r#"{{"services":[{{"name":"A","tcp":1}},{value}]}}"#
+            )),
+            r#"x.json: service #2 must be an object like {"name": "...", "url": "..."}"#,
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn string_fields_of_the_wrong_type_name_the_service_and_the_field() {
+    for value in ["42", "4.2", "true", "[]", "{}"] {
+        assert_eq!(
+            service_message(&format!(r#"{{"name":{value},"tcp":1}}"#)),
+            r#"x.json: service #1: "name" must be a string"#,
+            "{value}"
+        );
+        for field in ["group", "url", "path", "container"] {
+            assert_eq!(
+                service_message(&format!(r#"{{"name":"Web","tcp":1,"{field}":{value}}}"#)),
+                format!(r#"x.json: service #1 "Web": "{field}" must be a string"#),
+                "{field}: {value}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_empty_url_says_so() {
+    assert_eq!(
+        service_message(r#"{"name":"Web","url":""}"#),
+        r#"x.json: service #1 "Web": "url" must not be empty"#
+    );
+}
+
+#[test]
+fn every_bad_tcp_gives_the_same_message() {
+    for value in [
+        r#""5432""#,
+        r#""localhost:5432""#,
+        r#""""#,
+        "5432.5",
+        "-1",
+        "0",
+        "70000",
+        "99999999999999999999",
+        "true",
+        "[5432]",
+    ] {
+        assert_eq!(
+            service_message(&format!(r#"{{"name":"DB","tcp":{value}}}"#)),
+            r#"x.json: service #1 "DB": "tcp" must be a port number between 1 and 65535 (the host is always localhost)"#,
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn a_bad_check_lists_the_values_and_shows_what_was_found() {
+    for (value, found) in [
+        ("1", "a number"),
+        ("true", "a boolean"),
+        (r#"["tcp"]"#, "an array"),
+        ("{}", "an object"),
+        (r#""ping""#, r#""ping""#),
+        (r#""TCP""#, r#""TCP""#),
+    ] {
+        assert_eq!(
+            service_message(&format!(r#"{{"name":"Web","tcp":1,"check":{value}}}"#)),
+            format!(
+                r#"x.json: service #1 "Web": "check" must be one of "tcp", "http", "docker", "none" (found {found})"#
+            ),
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn every_bad_timeout_gives_the_same_message() {
+    for value in [r#""2000""#, "2000.5", "2000.0", "-5", "99", "30001", "true"] {
+        assert_eq!(
+            service_message(&format!(
+                r#"{{"name":"API","url":"http://localhost:1","check":"http","timeout_ms":{value}}}"#
+            )),
+            r#"x.json: service #1 "API": "timeout_ms" must be an integer between 100 and 30000"#,
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn null_fields_are_the_same_as_missing_ones() {
+    let service = one(
+        r#"{"name":"A","url":"http://localhost:1","group":null,"tcp":null,"check":null,
+            "path":null,"timeout_ms":null,"container":null}"#,
+    )
+    .unwrap();
+    assert_eq!(service.group, None);
+    assert_eq!(service.tcp, None);
+    assert_eq!(service.health, tcp("localhost", 1));
+}
+
+#[test]
+fn unknown_fields_name_the_service_and_list_the_known_ones() {
+    let known = "known fields: name, group, url, tcp, check, path, timeout_ms, container";
+    assert_eq!(
+        service_message(r#"{"name":"Web","url":"http://localhost:1","chek":"http"}"#),
+        format!(r#"x.json: service #1 "Web": unknown field "chek" ({known})"#)
+    );
+    // The name is found wherever it is in the object.
+    assert_eq!(
+        service_message(r#"{"port":3000,"name":"Web","url":"http://localhost:1"}"#),
+        format!(r#"x.json: service #1 "Web": unknown field "port" ({known})"#)
     );
     assert_eq!(
-        error(r#"{"name":"X","url":"ftp://x"}"#),
-        r#"invalid config: service "X": only http:// and https:// URLs are supported"#
+        service_message(r#"{"port":3000}"#),
+        format!(r#"x.json: service #1: unknown field "port" ({known})"#)
     );
     assert_eq!(
-        error(r#"{"url":"http://localhost"}"#),
-        r#"invalid config: service #1 needs a non-empty "name""#
+        message(r#"{"version":1,"services":[{"name":"Web","tcp":1}]}"#),
+        r#"x.json: unknown field "version" (the only field is "services")"#
+    );
+}
+
+#[test]
+fn duplicate_fields_are_errors() {
+    assert_eq!(
+        service_message(r#"{"name":"Web","name":"Web2","url":"http://localhost:1"}"#),
+        r#"x.json: service #1 "Web": duplicate field "name""#
     );
     assert_eq!(
-        parse(r#"{"services":[]}"#).unwrap_err().to_string(),
-        r#"invalid config: "services" must not be empty"#
+        service_message(r#"{"name":"Web","tcp":1,"tcp":2}"#),
+        r#"x.json: service #1 "Web": duplicate field "tcp""#
+    );
+    assert_eq!(
+        message(r#"{"services":[{"name":"A","tcp":1}],"services":[]}"#),
+        r#"x.json: duplicate field "services""#
+    );
+}
+
+#[test]
+fn a_utf8_bom_is_skipped_only_at_the_start() {
+    let config = parse("\u{feff}{\"services\":[{\"name\":\"A\",\"tcp\":1}]}").unwrap();
+    assert_eq!(config.services[0].name, "A");
+    assert!(matches!(
+        parse("{\"services\":\u{feff}[]}"),
+        Err(ConfigError::Syntax { .. })
+    ));
+}
+
+#[test]
+fn load_skips_a_bom_and_rejects_invalid_utf8() {
+    let dir = std::env::temp_dir().join(format!("devusher-config-utf8-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("devusher.json");
+
+    fs::write(
+        &path,
+        b"\xef\xbb\xbf{\"services\":[{\"name\":\"A\",\"tcp\":1}]}",
+    )
+    .unwrap();
+    assert_eq!(Config::load(&path).unwrap().services[0].name, "A");
+
+    fs::write(&path, b"{\"services\":[{\"name\":\"W\xff\",\"tcp\":1}]}").unwrap();
+    let err = Config::load(&path).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        format!("{} is not valid UTF-8", path.display())
+    );
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn control_characters_in_name_and_group_are_rejected() {
+    for bad in [
+        r"A\u001bB",
+        r"A\nB",
+        r"A\u0007",
+        r"\u202eabc",
+        r"a\u2066b",
+        r"a\u0085b",
+        r"a\u009bb",
+    ] {
+        assert_eq!(
+            service_message(&format!(r#"{{"name":"{bad}","tcp":1}}"#)),
+            r#"x.json: service #1: "name" must not contain control characters"#,
+            "{bad}"
+        );
+        assert_eq!(
+            service_message(&format!(r#"{{"name":"Web","tcp":1,"group":"{bad}"}}"#)),
+            r#"x.json: service #1 "Web": "group" must not contain control characters"#,
+            "{bad}"
+        );
+    }
+    // Whitespace around a name or a group is trimmed before the check.
+    let service = one(r#"{"name":"\tWeb\n","tcp":1,"group":" Apps\t"}"#).unwrap();
+    assert_eq!(service.name, "Web");
+    assert_eq!(service.group_name(), Some("Apps"));
+}
+
+#[test]
+fn syntax_errors_keep_the_position_in_plain_words() {
+    for (json, expected) in [
+        (
+            r#"{"services":[{"name":"Web","url":"http://localhost:3000"},]}"#,
+            "x.json: invalid JSON at line 1 column 59: trailing comma",
+        ),
+        (
+            r#"{"services":[{"name":"Web,"url":"http://localhost:3000"}]}"#,
+            r#"x.json: invalid JSON at line 1 column 28: expected "," or "}""#,
+        ),
+        (
+            r#"{"services":[{"name":"Web","url":"http://localhost:3000"}]"#,
+            "x.json: invalid JSON at line 1 column 58: EOF while parsing an object",
+        ),
+        (
+            "{\n  \"services\": [\n    {\"name\": \"Web\", \"tcp\": 1},\n  ]\n}\n",
+            "x.json: invalid JSON at line 4 column 3: trailing comma",
+        ),
+        (
+            r#"{"services":[]} x"#,
+            "x.json: invalid JSON at line 1 column 17: unexpected text after the end of the config",
+        ),
+        (
+            r#"{services:[]}"#,
+            "x.json: invalid JSON at line 1 column 2: keys must be strings in double quotes",
+        ),
+        (
+            r#"{"services":tru}"#,
+            "x.json: invalid JSON at line 1 column 16: expected true, false or null",
+        ),
+        (
+            r#"{"services":}"#,
+            "x.json: invalid JSON at line 1 column 13: expected a value",
+        ),
+    ] {
+        assert_eq!(message(json), expected, "{json}");
+    }
+    let raw_escape = message("{\"services\":[{\"name\":\"a\u{1b}b\"}]}");
+    assert!(
+        raw_escape.ends_with(r"control character inside a string (write it as \n, \t or \u001b)"),
+        "{raw_escape}"
+    );
+}
+
+#[test]
+fn deep_nesting_is_a_syntax_error() {
+    for json in [
+        format!("{}{}", "[".repeat(1000), "]".repeat(1000)),
+        "[".repeat(1_000_000),
+        format!(r#"{{"services":{}"#, "[".repeat(1000)),
+    ] {
+        let text = message(&json);
+        assert!(
+            text.starts_with("x.json: invalid JSON at line 1 column "),
+            "{text}"
+        );
+        assert!(text.ends_with(": nested too deeply"), "{text}");
+    }
+}
+
+#[test]
+fn config_text_in_messages_is_escaped_and_cut() {
+    let known = "known fields: name, group, url, tcp, check, path, timeout_ms, container";
+    assert_eq!(
+        service_message(r#"{"name":"Web","tcp":1,"check":"x\n\u001b[2Jdevusher: ok"}"#),
+        r#"x.json: service #1 "Web": "check" must be one of "tcp", "http", "docker", "none" (found "x\n\u{1b}[2Jdevusher: ok")"#
+    );
+    assert_eq!(
+        service_message(r#"{"name":"Web","tcp":1,"\u001b[31mevil\u202e":1}"#),
+        format!(
+            r#"x.json: service #1 "Web": unknown field "\u{{1b}}[31mevil\u{{202e}}" ({known})"#
+        )
+    );
+    assert_eq!(
+        message(r#"{"\nversion":1}"#),
+        r#"x.json: unknown field "\nversion" (the only field is "services")"#
+    );
+
+    let cut = service_message(&format!(
+        r#"{{"name":"Web","tcp":1,"check":"{}"}}"#,
+        "c".repeat(200)
+    ));
+    assert!(
+        cut.ends_with(&format!(r#"(found "{}...")"#, "c".repeat(80))),
+        "{cut}"
+    );
+    let long_name = service_message(&format!(r#"{{"name":"{}","tcp":0}}"#, "n".repeat(100)));
+    assert!(
+        long_name.starts_with(&format!(r#"x.json: service #1 "{}...": "#, "n".repeat(80))),
+        "{long_name}"
+    );
+    assert!(service_message(r#"{"name":"say \"hi\" \\o/","tcp":0}"#)
+        .starts_with(r#"x.json: service #1 "say \"hi\" \\o/": "#));
+
+    let in_path = LoadError::Invalid {
+        path: "a\n\u{1b}[2J.json".into(),
+        error: ConfigError::NoServices,
+    };
+    assert_eq!(
+        in_path.to_string(),
+        r#"a\n\u{1b}[2J.json: "services" must not be empty"#
+    );
+    assert_eq!(
+        read_error("a\nb.json", io::ErrorKind::NotFound).to_string(),
+        r"cannot read a\nb.json: boom"
+    );
+    assert_eq!(
+        warning_message(Path::new("a\u{202e}b.json"), "w"),
+        r"a\u{202e}b.json: w"
+    );
+}
+
+#[test]
+fn no_message_carries_a_raw_control_character() {
+    let hostile = r"x\n\u001b[2J\u202e\u0007devusher: ok";
+    let docs = [
+        format!(r#"{{"services":[{{"name":"{hostile}","tcp":1}}]}}"#),
+        format!(r#"{{"services":[{{"name":"Web","tcp":1,"group":"{hostile}"}}]}}"#),
+        format!(r#"{{"services":[{{"name":"Web","tcp":1,"check":"{hostile}"}}]}}"#),
+        format!(r#"{{"services":[{{"name":"Web","tcp":1,"{hostile}":1}}]}}"#),
+        format!(r#"{{"{hostile}":1}}"#),
+        format!(r#"{{"services":[{{"name":"Web","tcp":"{hostile}"}}]}}"#),
+        format!(r#"{{"services":[{{"name":"Web","url":"{hostile}"}}]}}"#),
+        format!(
+            r#"{{"services":[{{"name":"Web","url":"http://localhost:1","check":"http","path":"{hostile}"}}]}}"#
+        ),
+        format!(r#"{{"services":[{{"name":"Web","check":"docker","container":"{hostile}"}}]}}"#),
+        "{\"services\":[{\"name\":\"a\u{1b}b\"}]}".to_string(),
+    ];
+    for doc in docs {
+        let text = LoadError::Invalid {
+            path: "x\u{1b}.json".into(),
+            error: parse(&doc).unwrap_err(),
+        }
+        .to_string();
+        assert!(!has_control_characters(&text), "{text:?}");
+        assert!(text.starts_with(r"x\u{1b}.json"), "{text}");
+    }
+}
+
+#[test]
+fn a_long_config_path_is_shown_in_full_but_config_text_is_still_cut() {
+    let path = format!("{}/devusher.json", "d".repeat(200));
+    let full = LoadError::Invalid {
+        path: path.clone(),
+        error: ConfigError::NoServices,
+    };
+    assert_eq!(
+        full.to_string(),
+        format!(r#"{path}: "services" must not be empty"#)
+    );
+    assert_eq!(
+        LoadError::Invalid {
+            path: path.clone(),
+            error: ConfigError::Empty
+        }
+        .to_string(),
+        format!(r#"{path} is empty; expected {{"services": [...]}}"#)
+    );
+    assert_eq!(
+        read_error(&path, io::ErrorKind::NotFound).to_string(),
+        format!("cannot read {path}: boom")
+    );
+    assert_eq!(warning_message(Path::new(&path), "w"), format!("{path}: w"));
+    // The cut still applies to text from inside the config.
+    let name = service_message(&format!(r#"{{"name":"{}","tcp":0}}"#, "n".repeat(200)));
+    assert!(
+        name.contains(&format!("\"{}...\"", "n".repeat(80))),
+        "{name}"
+    );
+}
+
+#[test]
+fn a_hostile_config_path_is_escaped_on_one_line_even_when_long() {
+    let path = format!("{}\n\u{1b}[2J\u{202e}devusher: ok", "p".repeat(150));
+    let escaped = r"\n\u{1b}[2J\u{202e}devusher: ok";
+    let text = LoadError::Invalid {
+        path: path.clone(),
+        error: ConfigError::NoServices,
+    }
+    .to_string();
+    assert_eq!(
+        text,
+        format!(
+            r#"{}{escaped}: "services" must not be empty"#,
+            "p".repeat(150)
+        )
+    );
+    assert!(!has_control_characters(&text), "{text:?}");
+    assert_eq!(
+        read_error(&path, io::ErrorKind::NotFound).to_string(),
+        format!("cannot read {}{escaped}: boom", "p".repeat(150))
+    );
+    assert_eq!(
+        warning_message(Path::new(&path), "w"),
+        format!("{}{escaped}: w", "p".repeat(150))
     );
 }

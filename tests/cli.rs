@@ -19,8 +19,11 @@ const BIN: &str = env!("CARGO_BIN_EXE_devusher");
 /// (for example because it opened a window).
 const RUN_TIMEOUT: Duration = Duration::from_secs(10);
 
-const MISSING_DEFAULT: &str = "devusher: no config found at ./devusher.json\n\
+const MISSING_DEFAULT: &str = "devusher: no config found at ./devusher.json\n  \
      Create one (see the README) or pass a path: devusher path/to/devusher.json\n";
+
+const BAD_PORT: &str = "devusher: services.json: service #1 \"A\": \"tcp\" must be a port number \
+                        between 1 and 65535 (the host is always localhost)\n";
 
 /// A fresh directory per test, removed when the test ends.
 struct TempDir(PathBuf);
@@ -359,11 +362,7 @@ fn invalid_config_exits_1_with_one_line() {
         let run = devusher(dir, args);
         assert_eq!(run.code, 1, "{args:?}");
         assert_eq!(run.stdout, "", "{args:?}");
-        assert_eq!(
-            run.stderr,
-            "devusher: invalid config: service \"A\": \"tcp\" must be a port between 1 and 65535\n",
-            "{args:?}"
-        );
+        assert_eq!(run.stderr, BAD_PORT, "{args:?}");
     }
 }
 
@@ -520,10 +519,7 @@ fn verbose_window_with_an_invalid_config_exits_1_before_logging() {
     let run = devusher(dir, &["--verbose", "services.json"]);
     assert_eq!(run.code, 1);
     assert_eq!(run.stdout, "");
-    assert_eq!(
-        run.stderr,
-        "devusher: invalid config: service \"A\": \"tcp\" must be a port between 1 and 65535\n"
-    );
+    assert_eq!(run.stderr, BAD_PORT);
 }
 
 #[test]
@@ -745,8 +741,8 @@ fn check_http_on_https_warns_once_and_checks_tcp() {
         r#"{{"services":[{{"name":"Secure","url":"https://127.0.0.1:{port}","check":"http","path":"/health"}}]}}"#
     );
     let dir = dir.write("services.json", &config);
-    let warning = "devusher: warning: service \"Secure\": check \"http\" does not support \
-                   https:// yet; checking the port with tcp instead\n";
+    let warning = "devusher: warning: services.json: service #1 \"Secure\": check \"http\" does \
+                   not support https:// yet; checking the port with tcp instead\n";
 
     let run = devusher(dir, &["--list", "services.json"]);
     assert_eq!(run.code, 0, "{}", run.stderr);
@@ -772,23 +768,177 @@ fn new_config_errors_exit_1_with_one_line() {
     for (service, message) in [
         (
             r#"{"name":"X","url":"http://localhost:1","path":"/health"}"#,
-            r#"service "X": "path" only applies to check "http""#,
+            r#"service #1 "X": "path" only applies to check "http""#,
         ),
         (
             r#"{"name":"X","check":"docker"}"#,
-            r#"service "X": check "docker" needs a "container""#,
+            r#"service #1 "X": check "docker" needs a "container""#,
         ),
         (
             r#"{"name":"X","check":"docker","container":"../etc"}"#,
-            r#"service "X": "container" must be a container name (a letter or digit, then letters, digits, "_", "." or "-")"#,
+            r#"service #1 "X": "container" must be a container name (a letter or digit, then letters, digits, "_", "." or "-")"#,
         ),
     ] {
         dir.write("services.json", &format!(r#"{{"services":[{service}]}}"#));
         let run = devusher(&dir.0, &["--check", "services.json"]);
         assert_eq!(run.code, 1, "{service}");
         assert_eq!(run.stdout, "");
-        assert_eq!(run.stderr, format!("devusher: invalid config: {message}\n"));
+        assert_eq!(run.stderr, format!("devusher: services.json: {message}\n"));
     }
+}
+
+/// Every way to run devusher on a config: the window (which fails on the
+/// config before any window code runs), `--list` and `--check`.
+const MODES: [&[&str]; 6] = [
+    &[],
+    &["--verbose"],
+    &["--list"],
+    &["--list", "--json"],
+    &["--check"],
+    &["--check", "--json"],
+];
+
+/// Runs every mode on `config` and returns the one stderr they all print,
+/// after checking that each exits 1 and prints nothing on stdout.
+fn same_error_in_every_mode(dir: &Path, config: &str) -> String {
+    let mut stderr: Option<String> = None;
+    for mode in MODES {
+        let args = [mode, &["-c", config]].concat();
+        let run = devusher(dir, &args);
+        assert_eq!(run.code, 1, "{args:?}: {}", run.stderr);
+        assert_eq!(run.stdout, "", "{args:?}");
+        match &stderr {
+            None => stderr = Some(run.stderr),
+            Some(first) => assert_eq!(&run.stderr, first, "{args:?}"),
+        }
+    }
+    stderr.unwrap()
+}
+
+#[test]
+fn a_broken_config_prints_the_same_line_in_every_mode() {
+    let dir = TempDir::new("same-error");
+    let known = "known fields: name, group, url, tcp, check, path, timeout_ms, container";
+    for (contents, problem) in [
+        (
+            r#"{"services":[{"name":"Web","url":"http://localhost:3000","chek":"http"}]}"#,
+            format!(r#"service #1 "Web": unknown field "chek" ({known})"#),
+        ),
+        (
+            r#"{"services":[{"name":"DB","tcp":"5432"}]}"#,
+            r#"service #1 "DB": "tcp" must be a port number between 1 and 65535 (the host is always localhost)"#.to_string(),
+        ),
+        (
+            r#"{"services":[{"name":"DB","tcp":99999999999999999999}]}"#,
+            r#"service #1 "DB": "tcp" must be a port number between 1 and 65535 (the host is always localhost)"#.to_string(),
+        ),
+        (
+            r#"{"services":[{"name":"Web","url":"http://localhost:3000","group":1}]}"#,
+            r#"service #1 "Web": "group" must be a string"#.to_string(),
+        ),
+        (
+            r#"[[["Web",null,"http://localhost:3000",null,null,null,null,null]]]"#,
+            r#"the config must be a JSON object like {"services": [...]}, found an array"#
+                .to_string(),
+        ),
+        (
+            r#"{"services":["Web"]}"#,
+            r#"service #1 must be an object like {"name": "...", "url": "..."}"#.to_string(),
+        ),
+        (
+            r#"{"services":[{"name":"Web","url":"http://localhost:3000"},]}"#,
+            "invalid JSON at line 1 column 59: trailing comma".to_string(),
+        ),
+    ] {
+        dir.write("services.json", contents);
+        let stderr = same_error_in_every_mode(&dir.0, "services.json");
+        assert_eq!(stderr, format!("devusher: services.json: {problem}\n"), "{contents}");
+    }
+
+    dir.write("services.json", " \n ");
+    assert_eq!(
+        same_error_in_every_mode(&dir.0, "services.json"),
+        "devusher: services.json is empty; expected {\"services\": [...]}\n"
+    );
+    fs::write(
+        dir.0.join("services.json"),
+        b"{\"services\":[{\"name\":\"W\xffb\",\"tcp\":1}]}",
+    )
+    .unwrap();
+    assert_eq!(
+        same_error_in_every_mode(&dir.0, "services.json"),
+        "devusher: services.json is not valid UTF-8\n"
+    );
+}
+
+#[test]
+fn a_utf8_bom_is_accepted() {
+    let dir = TempDir::new("bom");
+    let mut contents = b"\xef\xbb\xbf".to_vec();
+    contents.extend_from_slice(LIST_CONFIG.as_bytes());
+    fs::write(dir.0.join("services.json"), contents).unwrap();
+    let run = devusher(&dir.0, &["--list", "services.json"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.stderr, "");
+    assert!(run.stdout.starts_with("Web "), "{}", run.stdout);
+}
+
+/// Text that would clear the screen and forge a line of its own if it
+/// reached the terminal raw.
+const HOSTILE_JSON: &str = r"x\n\u001b[2J\u202edevusher: ok";
+const HOSTILE: &str = "x\n\u{1b}[2J\u{202e}devusher: ok";
+
+#[test]
+fn config_text_never_reaches_stderr_raw() {
+    let dir = TempDir::new("injection");
+    let hostile_file = format!("{HOSTILE}.json");
+    for (file, contents) in [
+        (
+            "name.json",
+            format!(r#"{{"services":[{{"name":"{HOSTILE_JSON}","tcp":1}}]}}"#),
+        ),
+        (
+            "check.json",
+            format!(r#"{{"services":[{{"name":"Web","tcp":1,"check":"{HOSTILE_JSON}"}}]}}"#),
+        ),
+        (
+            "field.json",
+            format!(r#"{{"services":[{{"name":"Web","tcp":1,"{HOSTILE_JSON}":1}}]}}"#),
+        ),
+        (
+            "group.json",
+            format!(r#"{{"services":[{{"name":"Web","tcp":1,"group":"{HOSTILE_JSON}"}}]}}"#),
+        ),
+        (
+            hostile_file.as_str(),
+            r#"{"services":[{"name":"A","tcp":0}]}"#.to_string(),
+        ),
+    ] {
+        dir.write(file, &contents);
+        let stderr = same_error_in_every_mode(&dir.0, file);
+        let line = stderr
+            .strip_suffix('\n')
+            .unwrap_or_else(|| panic!("{stderr:?}"));
+        assert!(
+            !line.chars().any(|c| c.is_control()
+                || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')),
+            "{file:?}: {stderr:?}"
+        );
+        assert_eq!(stderr.lines().count(), 1, "{file:?}: {stderr:?}");
+        assert!(stderr.starts_with("devusher: "), "{stderr:?}");
+    }
+
+    // A missing file named with the hostile text: the read error is one line too.
+    let missing = format!("missing-{HOSTILE}.json");
+    let run = devusher(&dir.0, &["--list", "-c", &missing]);
+    assert_eq!(run.code, 1);
+    assert_eq!(run.stderr.lines().count(), 1, "{:?}", run.stderr);
+    assert!(
+        run.stderr
+            .starts_with(r"devusher: cannot read missing-x\n\u{1b}[2J\u{202e}devusher: ok.json: "),
+        "{:?}",
+        run.stderr
+    );
 }
 
 #[cfg(unix)]
@@ -998,4 +1148,19 @@ down  Gone     docker:gone
         assert_eq!(run.code, 0, "{}", run.stderr);
         assert_eq!(run.stdout, "up  Web  docker:web\n");
     }
+}
+
+#[test]
+fn a_long_config_path_is_shown_in_full_in_every_mode() {
+    let dir = TempDir::new("long-path");
+    let file = format!("{}.json", "l".repeat(150));
+    dir.write(&file, r#"{"services":[{"name":"A","tcp":0}]}"#);
+    let stderr = same_error_in_every_mode(&dir.0, &file);
+    assert_eq!(
+        stderr,
+        format!(
+            "devusher: {file}: service #1 \"A\": \"tcp\" must be a port number between 1 and \
+             65535 (the host is always localhost)\n"
+        )
+    );
 }
