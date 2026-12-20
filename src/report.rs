@@ -1,8 +1,8 @@
 //! Output of `devusher --list` and `devusher --check`, as text and as JSON.
 //!
 //! Pure (data in, `String` out) so it is unit tested. The JSON field names are
-//! a public contract documented in the README: never rename them without a
-//! major version.
+//! a public contract documented in docs/json-output.md: never rename them
+//! without a major version.
 
 use serde::Serialize;
 

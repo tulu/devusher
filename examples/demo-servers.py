@@ -18,6 +18,7 @@ import sys
 import threading
 
 HOST = "127.0.0.1"
+PAGE_A_PORT = 8101
 SLOW_START_PORT = 8104
 FLAKY_PORT = 8105
 NEVER_STARTED_PORT = 8106
@@ -102,6 +103,130 @@ def plain_page(letter, color):
         return 200, [], page(f"Demo page {letter}", body)
 
     return respond
+
+
+PAGE_A_STYLE = """<style>
+:root {
+  color-scheme: light dark;
+  --bg: #fbfbfd; --surface: #ffffff; --border: #e2e5ec; --text: #1b1f2a;
+  --muted: #586072; --accent: #6fa0ff; --accent-text: #2a5bcf; --code: #eef1f7;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1117; --surface: #161a23; --border: #262c3a; --text: #e6e8ee;
+    --muted: #9ba3b4; --accent-text: #8fb5ff; --code: #1f2430;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+}
+main { max-width: 880px; margin: 0 auto; padding: 56px 32px 48px; }
+.hero { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
+.mark { flex: none; border-radius: 15px; box-shadow: 0 6px 20px rgba(15, 17, 23, .18); }
+h1 { margin: 0; font-size: 2.6rem; line-height: 1.1; letter-spacing: -.03em; }
+.tagline { margin: 6px 0 0; font-size: 1.15rem; color: var(--muted); }
+.pill {
+  display: inline-flex; align-items: center; gap: 8px; margin: 28px 0 0;
+  padding: 5px 12px; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--surface); color: var(--muted); font-size: .85rem;
+}
+.pill .dot { width: 8px; height: 8px; border-radius: 50%; background: #3fb950; }
+.cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin: 40px 0; }
+.card, .panel {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+}
+.card { padding: 20px 22px; }
+.card h2 { margin: 0 0 8px; font-size: 1.02rem; color: var(--accent-text); }
+.card p { margin: 0; color: var(--muted); font-size: .95rem; }
+code {
+  font: .88em ui-monospace, SFMono-Regular, Menlo, monospace;
+  background: var(--code); padding: 1px 5px; border-radius: 5px; color: var(--text);
+}
+.panel { padding: 24px; }
+.panel label { display: block; font-weight: 600; margin-bottom: 10px; }
+.panel input {
+  width: 100%; max-width: 30em; font: inherit; color: var(--text); background: var(--bg);
+  padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px;
+}
+.panel input:focus {
+  outline: 3px solid rgba(111, 160, 255, .4); outline-offset: 1px; border-color: var(--accent);
+}
+.panel p { margin: 10px 0 0; color: var(--muted); font-size: .9rem; }
+.scroll { margin-top: 48px; }
+.scroll h2 { margin: 0 0 6px; font-size: 1.3rem; letter-spacing: -.01em; }
+.scroll > p { margin: 0 0 16px; color: var(--muted); }
+.tall {
+  position: relative; height: 3000px; border-radius: 20px; border: 1px solid var(--border);
+  background: linear-gradient(180deg, rgba(111, 160, 255, .45), rgba(111, 160, 255, .12) 35%,
+    rgba(63, 185, 80, .14) 70%, rgba(248, 81, 73, .14));
+}
+.tall span {
+  position: absolute; left: 20px; font: .8rem ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--muted);
+}
+.bottom { margin: 20px 0 0; text-align: center; color: var(--muted); }
+@media (max-width: 720px) {
+  main { padding: 36px 20px 32px; }
+  .cards { grid-template-columns: 1fr; margin: 32px 0; }
+  h1 { font-size: 2.2rem; }
+}
+</style>"""
+
+PAGE_A_MARK = (
+    "<svg class='mark' viewBox='0 0 64 64' width='64' height='64' aria-hidden='true'>"
+    "<rect x='.5' y='.5' width='63' height='63' rx='14.5' fill='#161a23' "
+    "stroke='#fff' stroke-opacity='.1'/>"
+    "<rect x='9' y='11' width='15' height='42' rx='5' fill='#272d3b'/>"
+    "<circle cx='16.5' cy='20' r='3.5' fill='#3fb950'/>"
+    "<circle cx='16.5' cy='32' r='3.5' fill='#3fb950'/>"
+    "<circle cx='16.5' cy='44' r='3.5' fill='#f85149'/>"
+    "<rect x='28' y='11' width='27' height='42' rx='6' fill='#6fa0ff'/>"
+    "</svg>"
+)
+
+
+def page_a(request):
+    if request_path(request) == "/health":
+        return 200, PLAIN_TEXT, "ok"
+    address = html.escape(f"{HOST}:{PAGE_A_PORT}")
+    markers = "".join(
+        f"<span style='top:{px}px'>{px} px</span>" for px in (500, 1000, 1500, 2000, 2500)
+    )
+    body = (
+        "<main>"
+        f"<header class='hero'>{PAGE_A_MARK}<div><h1>devusher</h1>"
+        "<p class='tagline'>One window for all your local dev services.</p></div></header>"
+        f"<p class='pill'><span class='dot'></span>Page A · {address}</p>"
+        "<section class='cards'>"
+        "<article class='card'><h2>This tab is a service</h2>"
+        f"<p>This is Page A, a demo server on <code>{address}</code>, shown inside "
+        "devusher.</p></article>"
+        "<article class='card'><h2>The dot tells you if it is up</h2>"
+        "<p>Its dot in the sidebar is green, red or grey; stop this server and the tab "
+        "turns into a \"not loaded\" page that reloads itself when the server is back."
+        "</p></article>"
+        "<article class='card'><h2>Tabs keep their state</h2>"
+        "<p>Type something below, scroll down, switch to another tab and come back: "
+        "both are kept.</p></article>"
+        "</section>"
+        "<section class='panel'><label for='note'>Try it</label>"
+        "<input id='note' type='text' placeholder='Type something here' autocomplete='off'>"
+        "<p>Then scroll to the bottom, switch tabs and come back.</p></section>"
+        "<section class='scroll'><h2>Scroll test</h2>"
+        "<p>About 3000 px to scroll; the scroll position should survive switching tabs.</p>"
+        f"<div class='tall' aria-hidden='true'>{markers}</div>"
+        "<p class='bottom'>Bottom of page A.</p></section>"
+        "</main>"
+    )
+    return 200, [], (
+        "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width, initial-scale=1'>"
+        f"<title>{html.escape('Demo page A')}</title>{PAGE_A_STYLE}</head>"
+        f"<body>{body}</body></html>"
+    )
 
 
 SPA_SCRIPT = """<script>
@@ -330,7 +455,7 @@ def run_tcp_silent(listener, stop):
 
 # (port, name, what it does, responder). Bound at startup, served until Ctrl+C.
 ALWAYS_ON = [
-    (8101, "Page A", "plain page: text input, 3000 px of scroll, /health answers 200", plain_page("A", "#cde")),
+    (PAGE_A_PORT, "Page A", "product page: text input, 3000 px of scroll, /health answers 200", page_a),
     (8102, "Page B", "plain page with a different title", plain_page("B", "#edc")),
     (8103, "SPA", "changes its route with history.pushState", spa),
     (8108, "HTTP errors", "links to /404 and /500", http_errors),

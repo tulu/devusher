@@ -22,7 +22,7 @@ pub const DEFAULT_CONFIG_PATH: &str = "./devusher.json";
 /// Accepted range of `timeout_ms`, in milliseconds.
 pub const TIMEOUT_MS_RANGE: std::ops::RangeInclusive<i64> = 100..=30_000;
 
-/// Every field a service may have, in the order of the README.
+/// Every field a service may have, as documented in docs/configuration.md.
 pub const SERVICE_FIELDS: [&str; 8] = [
     "name",
     "group",
