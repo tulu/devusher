@@ -85,7 +85,7 @@ unknown  example.com                                                            
 ```
 
 Add `--json` to either command for machine-readable output (the fields are documented in the
-[README](../README.md#json-output)), and see the exit code with `echo $?`.
+[JSON output reference](../docs/json-output.md)), and see the exit code with `echo $?`.
 
 ## The example config
 
@@ -98,8 +98,8 @@ file, yet the sidebar lists it with the other demo apps, and `Cmd+6` opens it.
 
 | Port | Service | What it is for |
 |---|---|---|
-| 8101 | Page A | Plain page with a text input and 3000 px of scroll: tab state survives switching. `/health` answers 200 `ok` (for Healthy page) |
-| 8102 | Page B | Same with a different title |
+| 8101 | Page A | Small product page about devusher with a text input and 3000 px of scroll: tab state survives switching. `/health` answers 200 `ok` (for Healthy page) |
+| 8102 | Page B | Plain page with a text input and 3000 px of scroll, under a different title |
 | 8103 | SPA | Changes its route with `history.pushState`: the address field and back/forward follow |
 | 8104 | Slow start | Starts listening about 15 s after the script: red dot and the "not loaded" page at first, then the tab fills itself when the dot turns green |
 | 8105 | Flaky | Up 10 s, down 10 s, repeating: the dot changes and the tab alternates between the page and the "not loaded" page (page state is lost each time) |
