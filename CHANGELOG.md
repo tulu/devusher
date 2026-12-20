@@ -33,5 +33,14 @@ breaking changes).
 - `--verbose` / `-v` logs health transitions and ignored messages to stderr.
 - App icon.
 - CI on GitHub Actions.
+- A UTF-8 byte order mark at the start of the config file is accepted.
+
+### Changed
+
+- Clearer config errors: each one names the file, the service (`service #2 "Web"`) and the field,
+  says what is expected, and shows config text escaped (no raw control characters). JSON syntax
+  errors keep their line and column; config warnings name the file too.
+- A JSON array is no longer accepted in place of an object, for the whole config or for a service.
+- Control characters (including bidi controls) in `name` and `group` are rejected.
 
 <!-- Add the [Unreleased] comparison link footer (e.g. [Unreleased]: .../compare/v0.1.0...HEAD) once the first tag exists. -->

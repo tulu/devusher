@@ -12,6 +12,7 @@ mod layout;
 mod log;
 mod platform;
 mod report;
+mod text;
 
 use std::convert::Infallible;
 use std::io::Write;
@@ -26,7 +27,7 @@ use tao::window::WindowBuilder;
 
 use crate::app::App;
 use crate::cli::{Command, Mode, Options};
-use crate::config::{load_error_message, Config, DEFAULT_CONFIG_PATH};
+use crate::config::{load_error_message, warning_message, Config, DEFAULT_CONFIG_PATH};
 use crate::health::{
     check_all, spawn_health_thread, Report, Status, CHECK_ONCE_TIMEOUT, POLL_INTERVAL,
 };
@@ -112,7 +113,7 @@ fn load_config(options: &Options) -> Result<Config, u8> {
         EXIT_CONFIG
     })?;
     for warning in &config.warnings {
-        eprintln!("devusher: warning: {warning}");
+        eprintln!("devusher: warning: {}", warning_message(&path, warning));
     }
     Ok(config)
 }

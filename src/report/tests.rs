@@ -227,7 +227,14 @@ fn json_escapes_quotes_backslashes_and_keeps_unicode() {
     let value: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(value[0]["name"], name);
 
-    let listed = services(r#"{"services":[{"name":"Tab\t\"quoted\" ✓","tcp":1}]}"#);
+    // The config rejects control characters in names; the JSON escapes them anyway.
+    let listed = [Service {
+        name: "Tab\t\"quoted\" ✓".to_string(),
+        group: None,
+        url: None,
+        tcp: Some(1),
+        health: None,
+    }];
     let text = list_json(&listed);
     assert!(text.contains(r#""Tab\t\"quoted\" ✓""#), "{text}");
     let value: Value = serde_json::from_str(&text).unwrap();

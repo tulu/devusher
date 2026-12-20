@@ -37,6 +37,10 @@ Running the three commands from "Build and test" locally before pushing avoids r
   the sidebar's sections; only the display order (and with it `Cmd+1..9`) comes from there,
   everything else uses config indices. `http.rs` is the tiny HTTP/1.1 client used by
   the `http` and `docker` checks (no TLS, no redirects, no dependencies).
+- `config.rs` validates the config field by field on the tree from `config/json.rs`, which keeps
+  duplicate keys so they can be rejected; every config error names the file, the service and the
+  field. `text.rs` holds `sanitize`, the one escaper for untrusted text in messages (config values,
+  the config path, IPC messages).
 - `cli.rs` parses the command line and `report.rs` formats the `--list` / `--check` output; both
   are pure. `log.rs` builds the `--verbose` lines (pure, so the exact lines are unit tested) and
   holds `Logger`, a copyable flag that writes them to stderr; there is no global logging state. `main.rs` handles `--help`, `--version`, `--list` and `--check` before any tao or wry
@@ -44,7 +48,7 @@ Running the three commands from "Build and test" locally before pushing avoids r
   window.
 - Unit tests live in `tests.rs` submodules (`src/config/tests.rs`, `src/groups/tests.rs`, `src/ipc/tests.rs`,
   `src/health/tests.rs`, `src/http/tests.rs`, `src/cli/tests.rs`, `src/report/tests.rs`,
-  `src/log/tests.rs`) next to
+  `src/log/tests.rs`, `src/text/tests.rs`) next to
   the code they test. `src/http/tests.rs` feeds raw response bytes to the client through an
   in-memory stream.
 - `tests/cli.rs` runs the real binary in its headless modes (`--help`, `--version`, `--list`,
@@ -98,6 +102,7 @@ Run the demo (see [examples/README.md](examples/README.md)) and check:
 - [ ] a tab page can only send `nav`: `window.ipc.postMessage("tab:1")`, `"reload"` or `"select:999"` from a tab's DevTools console is ignored and nothing crashes
 - [ ] `cargo run --release -- --verbose examples/devusher.json` with the demo servers running prints `devusher: loaded examples/devusher.json: 17 services, 3 groups` and the first `unknown -> ...` line of each checked service; stopping one demo server (Ctrl+C in terminal 1) prints `up -> down` and `tab reachable -> unreachable` lines after about 4 s (the debounce needs two failed polls) and starting it again prints `down -> up` and `tab unreachable -> reachable`; nothing is printed on every poll or navigation; `window.ipc.postMessage("tab:1\n\u001b[2J")` from a tab's DevTools console prints one `ignored "tab:1\n\u{1b}[2J" from tab "..."` line with the escapes visible and the terminal not cleared
 - [ ] without `--verbose` the terminal stays silent while the window runs (no new lines)
+- [ ] `cargo run -- <copy of examples/devusher.json>` with `"check"` misspelled as `"chek"` in one service, then with `"tcp": "5432"` in another: each prints one `devusher: <path>: service #N "<name>": ...` line that names the field and says how to fix it (the typo also lists the known fields), no window opens, and `echo $?` prints 1; read both messages
 
 ## Known limitations (macOS)
 
