@@ -1,17 +1,57 @@
 #!/usr/bin/env bash
-# Builds the npm packages locally and packs them into dist/npm. It never publishes.
+# Builds the npm packages for one macOS target and packs them into dist/npm. It never publishes.
+#
+#   scripts/build-npm.sh [aarch64-apple-darwin | x86_64-apple-darwin]
+#
+# Without an argument it builds for the current machine. Runs on macOS only (codesign).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 root="$PWD"
 
-if [[ "$(uname -s)" != "Darwin" || "$(uname -m)" != "arm64" ]]; then
-  echo "build-npm: only runs on macOS arm64 (this is $(uname -s) $(uname -m))" >&2
+usage() {
+  echo "usage: scripts/build-npm.sh [aarch64-apple-darwin | x86_64-apple-darwin]" >&2
+  exit 1
+}
+
+host_arch="$(uname -m)"
+if [[ "$(uname -s)" != "Darwin" ]]; then
+  echo "build-npm: only runs on macOS (this is $(uname -s) $host_arch)" >&2
   exit 1
 fi
 
+if [[ $# -gt 1 ]]; then
+  usage
+fi
+if [[ $# -eq 1 ]]; then
+  target="$1"
+else
+  case "$host_arch" in
+    arm64) target="aarch64-apple-darwin" ;;
+    x86_64) target="x86_64-apple-darwin" ;;
+    *)
+      echo "build-npm: no default target for $host_arch; pass one" >&2
+      usage
+      ;;
+  esac
+fi
+
+case "$target" in
+  aarch64-apple-darwin)
+    platform_pkg="devusher-darwin-arm64"
+    target_arch="arm64"
+    ;;
+  x86_64-apple-darwin)
+    platform_pkg="devusher-darwin-x64"
+    target_arch="x86_64"
+    ;;
+  *)
+    echo "build-npm: unsupported target \"$target\"" >&2
+    usage
+    ;;
+esac
+
 main_dir="npm/devusher"
-platform_pkg="devusher-darwin-arm64"
 platform_dir="npm/$platform_pkg"
 dest="dist/npm"
 
@@ -25,6 +65,15 @@ fi
 json_field() {
   node -e 'const v = process.argv[2].split(".").reduce((o, k) => (o == null ? o : o[k]), require(process.argv[1])); console.log(v ?? "")' \
     "$root/$1" "$2"
+}
+
+# node instead of stat: BSD and GNU stat take different flags.
+file_size() {
+  node -p 'require("fs").statSync(process.argv[1]).size' "$1"
+}
+
+file_mode() {
+  node -p '(require("fs").statSync(process.argv[1]).mode & 0o777).toString(8)' "$1"
 }
 
 mismatch=0
@@ -43,10 +92,18 @@ if [[ "$mismatch" -ne 0 ]]; then
   exit 1
 fi
 
-cargo build --release --locked
+if command -v rustup >/dev/null 2>&1; then
+  installed_targets="$(rustup target list --installed)"
+  if ! grep -qx "$target" <<<"$installed_targets"; then
+    echo "build-npm: the Rust target $target is not installed; run: rustup target add $target" >&2
+    exit 1
+  fi
+fi
+
+cargo build --release --locked --target "$target"
 
 mkdir -p "$platform_dir/bin"
-cp target/release/devusher "$platform_dir/bin/devusher"
+cp "target/$target/release/devusher" "$platform_dir/bin/devusher"
 chmod 755 "$platform_dir/bin/devusher"
 cp LICENSE "$main_dir/LICENSE"
 cp LICENSE "$platform_dir/LICENSE"
@@ -66,9 +123,9 @@ for tgz in "$main_tgz" "$platform_tgz"; do
 done
 
 echo
-echo "Packed (not published):"
+echo "Packed for $target (not published):"
 for tgz in "$main_tgz" "$platform_tgz"; do
-  printf '  %s  %s bytes\n' "$tgz" "$(stat -f %z "$tgz")"
+  printf '  %s  %s bytes\n' "$tgz" "$(file_size "$tgz")"
 done
 
 tmp="$(mktemp -d)"
@@ -76,11 +133,24 @@ trap 'rm -rf "$tmp"' EXIT
 tar -xzf "$platform_tgz" -C "$tmp" package/bin/devusher
 packed_binary="$tmp/package/bin/devusher"
 
+if [[ "$target_arch" == "$host_arch" ]]; then
+  packed_version="$("$packed_binary" --version)"
+elif arch -"$target_arch" /usr/bin/true 2>/dev/null; then
+  packed_version="$(arch -"$target_arch" "$packed_binary" --version) (run with arch -$target_arch)"
+else
+  packed_version="not run, this $host_arch machine cannot run $target_arch binaries"
+fi
+
 echo
-echo "Packed binary: $("$packed_binary" --version), $(stat -f %z "$packed_binary") bytes, mode $(stat -f %Lp "$packed_binary")"
+echo "Packed binary: $packed_version, $(file_size "$packed_binary") bytes, mode $(file_mode "$packed_binary")"
+echo "file: $(file -b "$packed_binary")"
 echo "codesign -dv:"
 codesign -dv "$packed_binary" 2>&1 | sed 's/^/  /' || true
-if ! codesign --verify "$packed_binary"; then
-  echo "build-npm: the packed binary has no valid signature; macOS on Apple Silicon will not run it" >&2
-  exit 1
+if [[ "$target_arch" == "arm64" ]]; then
+  if ! codesign --verify "$packed_binary"; then
+    echo "build-npm: the packed binary has no valid signature; macOS on Apple Silicon will not run it" >&2
+    exit 1
+  fi
+elif ! codesign --verify "$packed_binary" 2>/dev/null; then
+  echo "build-npm: the packed binary is not signed (Intel Macs and Rosetta run unsigned x86_64 binaries)"
 fi

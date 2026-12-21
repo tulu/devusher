@@ -7,7 +7,7 @@ const path = require("path");
 const { spawn } = require("child_process");
 
 const REPO_URL = "https://github.com/tulu/devusher";
-const SUPPORTED = ["darwin-arm64"];
+const SUPPORTED = ["darwin-arm64", "darwin-x64"];
 const FORWARDED_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
 
 function isFile(file) {

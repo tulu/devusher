@@ -27,25 +27,36 @@ Every pull request (and every push to `main`) runs GitHub Actions (`.github/work
 
 Running the three commands from "Build and test" locally before pushing avoids red PRs.
 
+`.github/workflows/release.yml` builds the npm tarballs on macOS (see "Releasing"). It runs on
+`v*` tags, by hand (`workflow_dispatch`), and on pull requests that change it,
+`scripts/build-npm.sh` or `npm/`. It never publishes.
+
 ## Building the npm package locally
 
-`npm/` holds two packages: `devusher`, a small Node shim (`bin/devusher.js`, no dependencies, no
-install scripts) that finds and runs the binary, and `devusher-darwin-arm64`, which contains the
-binary and is an optional dependency of `devusher`. Publishing is manual, see "Releasing" below.
+`npm/` holds three packages: `devusher`, a small Node shim (`bin/devusher.js`, no dependencies, no
+install scripts) that finds and runs the binary, and `devusher-darwin-arm64` (Apple Silicon) and
+`devusher-darwin-x64` (Intel), which contain the binary and are optional dependencies of
+`devusher`. Publishing is manual, see "Releasing" below.
 
 ```sh
-(cd npm/devusher && npm test)   # shim tests, with node --test
-scripts/build-npm.sh            # macOS on Apple Silicon only; never publishes
+(cd npm/devusher && npm test)                # shim tests, with node --test
+scripts/build-npm.sh                         # macOS only, for this Mac's architecture; never publishes
+scripts/build-npm.sh x86_64-apple-darwin     # or pick the target: aarch64-apple-darwin, x86_64-apple-darwin
 ```
 
-The script checks that both `package.json` files (and the optional dependency) have the version
-of `Cargo.toml`, runs `cargo build --release --locked`, copies the binary and `LICENSE` into
-`npm/`, and writes two tarballs, ignored by git:
+For a target other than this Mac's, add it once with `rustup target add <target>`. The script
+checks that the `package.json` files of `devusher` and of the target's platform package (and the
+optional dependency) have the version of `Cargo.toml`, runs
+`cargo build --release --locked --target <target>`, copies the binary and `LICENSE` into `npm/`,
+and writes two tarballs, ignored by git:
 
 - `dist/npm/devusher-<version>.tgz`
-- `dist/npm/devusher-darwin-arm64-<version>.tgz`
+- `dist/npm/devusher-darwin-arm64-<version>.tgz` or `dist/npm/devusher-darwin-x64-<version>.tgz`
 
-It prints their paths, sizes and the `codesign -dv` of the packed binary. To try them in a
+It prints their paths, sizes, the `file` and `codesign -dv` output of the packed binary, and runs
+its `--version` (through Rosetta with `arch -x86_64` for the Intel binary on Apple Silicon). The
+arm64 binary must carry the linker's ad-hoc signature; the x86_64 one is unsigned, which Intel
+Macs and Rosetta accept. To try them in a
 monorepo, install both tarballs in one command, with absolute paths:
 
 ```sh
@@ -62,21 +73,42 @@ through the shim during development, set `DEVUSHER_BINARY` to its absolute path.
 
 ## Releasing
 
-The owner releases by hand; nothing is automated:
+The Release workflow (`.github/workflows/release.yml`) builds the tarballs; publishing is still
+manual, done by the owner with `npm publish`:
 
-- [ ] `main` is green, and `CHANGELOG.md`, `Cargo.toml` and both `package.json` files (including
-  the optional dependency) agree on the version.
-- [ ] Run `scripts/build-npm.sh` on macOS arm64; check the tarball names, sizes and the
-  `codesign -dv` output.
-- [ ] The names are free and the account is ready: `npm view devusher` and
-  `npm view devusher-darwin-arm64` return 404 (not published), and `npm whoami` works.
-- [ ] Publish the platform package first, then the main one, so the optional dependency exists
-  when `devusher` is installed: `npm publish dist/npm/devusher-darwin-arm64-0.1.1.tgz`, then
-  `npm publish dist/npm/devusher-0.1.1.tgz`. npm asks for the 2FA code. A published version
-  cannot be changed or reused, only deprecated.
+- [ ] `main` is green, and `CHANGELOG.md`, `Cargo.toml` and the three `package.json` files
+  (including the optional dependencies) agree on the version.
+- [ ] Tag the merge commit and push the tag: `git tag v0.1.1 <merge commit>`,
+  `git push origin v0.1.1`. The push runs the Release workflow, which fails if the tag is not
+  `v` followed by the `Cargo.toml` version. To build without a tag, run it by hand:
+  `gh workflow run release.yml --ref main`.
+- [ ] When the run is green, download its three artifacts (`devusher-darwin-arm64`,
+  `devusher-darwin-x64`, `devusher`; kept 14 days). Each one is a directory holding one tarball:
+
+  ```sh
+  gh run list --workflow release.yml --branch v0.1.1   # the run of the tag
+  gh run download <run-id> --dir dist/release
+  shasum -a 256 dist/release/*/*.tgz                   # compare with the run summary
+  ```
+
+  The run's page on GitHub (Actions tab, "Artifacts") offers the same files as zip downloads.
+- [ ] Fallback without the workflow: on macOS, `scripts/build-npm.sh aarch64-apple-darwin` and
+  `scripts/build-npm.sh x86_64-apple-darwin` (see "Building the npm package locally") write the
+  same tarballs to `dist/npm/`; check their names, sizes and the `codesign -dv` output.
+- [ ] The account is ready (`npm whoami` works), and the name of a platform package that was
+  never published is free: `npm view devusher-darwin-x64` returns 404 before its first release.
+- [ ] Publish the platform packages first, then the main one, so the optional dependencies exist
+  when `devusher` is installed (use `dist/npm/` paths for a local build):
+
+  ```sh
+  npm publish dist/release/devusher-darwin-arm64/devusher-darwin-arm64-0.1.1.tgz
+  npm publish dist/release/devusher-darwin-x64/devusher-darwin-x64-0.1.1.tgz
+  npm publish dist/release/devusher/devusher-0.1.1.tgz
+  ```
+
+  npm asks for the 2FA code. A published version cannot be changed or reused, only deprecated.
 - [ ] In a scratch project, `pnpm add -D devusher` and `pnpm devusher --version`.
-- [ ] Tag and release: `git tag v0.1.1 <merge commit>`, `git push origin v0.1.1`, and a GitHub
-  release with the CHANGELOG section.
+- [ ] A GitHub release for the tag, with the CHANGELOG section.
 - [x] In a separate PR, update the README: replace the "early development, not published yet"
   note and the "npm packaging is planned" line with the real install commands.
 

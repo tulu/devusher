@@ -1,0 +1,212 @@
+# Builds the macOS npm tarballs and uploads them as workflow artifacts.
+# Publishing is a manual step for now: the owner downloads the tarballs and runs `npm publish`
+# (see CONTRIBUTING.md, "Releasing"). This workflow publishes nothing and uses no secrets.
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/build-npm.sh
+      - "npm/**"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            package: devusher-darwin-arm64
+            arch: arm64
+          # Cross-compiled on the Apple Silicon runner.
+          - target: x86_64-apple-darwin
+            package: devusher-darwin-x64
+            arch: x86_64
+    env:
+      TARGET: ${{ matrix.target }}
+      PACKAGE: ${{ matrix.package }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      # No rust-cache: release tarballs are built from a clean target directory.
+
+      - name: Build and pack
+        run: scripts/build-npm.sh "$TARGET"
+
+      - name: Extract the packed binary
+        run: |
+          version="$(node -p 'require("./npm/devusher/package.json").version')"
+          tgz="dist/npm/$PACKAGE-$version.tgz"
+          mkdir -p "$RUNNER_TEMP/packed"
+          tar -xzf "$tgz" -C "$RUNNER_TEMP/packed" package/bin/devusher
+          {
+            echo "VERSION=$version"
+            echo "PLATFORM_TGZ=$tgz"
+            echo "BIN=$RUNNER_TEMP/packed/package/bin/devusher"
+          } >> "$GITHUB_ENV"
+
+      - name: Check that this runner can run the binary
+        id: runnable
+        run: |
+          host="$(uname -m)"
+          if [[ "$host" == "$ARCH" ]]; then
+            echo "The $ARCH binary runs natively on this $host runner."
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          elif arch -"$ARCH" /usr/bin/true 2>/dev/null; then
+            echo "The $ARCH binary runs with arch -$ARCH (Rosetta) on this $host runner."
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=Smoke tests skipped::This $host runner cannot run $ARCH binaries (no Rosetta), so the smoke tests for $TARGET are skipped."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Smoke test the packed binary
+        if: steps.runnable.outputs.ok == 'true'
+        run: |
+          run() { arch -"$ARCH" "$BIN" "$@"; }
+
+          echo "--- --version"
+          out="$(run --version)"
+          echo "$out"
+          if [[ "$out" != "devusher $VERSION" ]]; then
+            echo "::error::--version printed \"$out\", expected \"devusher $VERSION\""
+            exit 1
+          fi
+
+          echo "--- --list examples/devusher.json"
+          run --list examples/devusher.json | tee "$RUNNER_TEMP/list.txt"
+          grep -q "Never started" "$RUNNER_TEMP/list.txt"
+
+          echo "--- --check examples/devusher.json (no demo server is running: expect exit 3)"
+          code=0
+          run --check examples/devusher.json || code=$?
+          if [[ "$code" -ne 3 ]]; then
+            echo "::error::--check examples/devusher.json exited with $code, expected 3"
+            exit 1
+          fi
+
+          echo "--- --check of a config whose only service has no check (expect exit 0)"
+          printf '{"services":[{"name":"No check","url":"http://127.0.0.1:9","check":"none"}]}\n' \
+            > "$RUNNER_TEMP/devusher.json"
+          run --check "$RUNNER_TEMP/devusher.json"
+
+      - name: Checksums and sizes
+        run: |
+          shasum -a 256 "$PLATFORM_TGZ" "$BIN"
+          ls -l "$PLATFORM_TGZ" "$BIN"
+          file "$BIN"
+          {
+            echo "### $PACKAGE $VERSION"
+            echo '```'
+            shasum -a 256 "$PLATFORM_TGZ"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.package }}
+          path: ${{ env.PLATFORM_TGZ }}
+          if-no-files-found: error
+          retention-days: 14
+
+  pack-main:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check the versions against Cargo.toml
+        run: |
+          version="$(awk '/^\[/ { in_package = ($0 == "[package]") }
+            in_package && /^version *=/ { gsub(/^version *= *"|".*$/, ""); print; exit }' Cargo.toml)"
+          if [[ -z "$version" ]]; then
+            echo "::error::no version found in Cargo.toml"
+            exit 1
+          fi
+          echo "Cargo.toml: $version"
+          if [[ "$GITHUB_REF_TYPE" == "tag" && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
+            exit 1
+          fi
+          # shellcheck disable=SC2016 # ${...} below is JavaScript, not shell.
+          VERSION="$version" node -e '
+            const fs = require("fs");
+            const want = process.env.VERSION;
+            let bad = false;
+            const check = (label, found) => {
+              const ok = found === want;
+              console.log(`${ok ? "ok " : "BAD"} ${label}: ${found}`);
+              if (!ok) bad = true;
+            };
+            const packages = fs.readdirSync("npm").filter((d) => fs.existsSync(`npm/${d}/package.json`));
+            for (const d of packages) {
+              check(`npm/${d}/package.json version`, require(`./npm/${d}/package.json`).version);
+            }
+            const optional = require("./npm/devusher/package.json").optionalDependencies || {};
+            const platforms = packages.filter((d) => d !== "devusher");
+            for (const p of platforms) {
+              check(`optionalDependencies.${p} in npm/devusher/package.json`, optional[p]);
+            }
+            for (const p of Object.keys(optional)) {
+              if (!platforms.includes(p)) {
+                console.log(`BAD optionalDependencies.${p}: there is no npm/${p}`);
+                bad = true;
+              }
+            }
+            process.exit(bad ? 1 : 0);
+          '
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Test the shim
+        run: node --test npm/devusher/test/*.test.js
+
+      - name: Pack devusher
+        run: |
+          cp LICENSE npm/devusher/LICENSE
+          mkdir -p dist/npm
+          (cd npm/devusher && npm pack --pack-destination "$GITHUB_WORKSPACE/dist/npm")
+          tgz="dist/npm/devusher-$VERSION.tgz"
+          test -f "$tgz"
+          shasum -a 256 "$tgz"
+          ls -l "$tgz"
+          {
+            echo "### devusher $VERSION"
+            echo '```'
+            shasum -a 256 "$tgz"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "MAIN_TGZ=$tgz" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: devusher
+          path: ${{ env.MAIN_TGZ }}
+          if-no-files-found: error
+          retention-days: 14
