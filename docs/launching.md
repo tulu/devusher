@@ -8,16 +8,19 @@ tool that already starts your apps.
 
 Before you start:
 
-- Create the config at the repo root, for example with `devusher init` (see
+- Create the config at the repo root, for example with `pnpm devusher init` (see
   [Command line](cli.md#init)), and check it once:
 
   ```sh
-  devusher --check
+  pnpm devusher --check
   ```
 
-- `devusher` must be on the `PATH` of your shell: the tools below pass it on to the scripts they
-  run. While devusher is built from source, that means `target/release` of your devusher checkout
-  on your `PATH`, or the absolute path to the binary in the scripts below.
+- Install devusher as a dev dependency of the root package (`pnpm add -D devusher`). In a
+  terminal, run it as `pnpm devusher` (npm: `npx devusher`); no script is needed. The scripts
+  below write plain `devusher`: package scripts find it in `node_modules/.bin`, also in a
+  workspace package such as `tools/devusher` below. A source build still needs `target/release`
+  of your devusher checkout on your `PATH`, or the absolute path to the binary in the scripts
+  below.
 
 ## Two terminals
 
@@ -29,7 +32,7 @@ other.
 pnpm dev        # or whatever starts your apps
 
 # terminal 2
-devusher
+pnpm devusher
 ```
 
 Services that are not up yet show as red, and their tabs load by themselves as soon as they
@@ -78,6 +81,10 @@ turbo run dev //#devusher   # or: pnpm dev, with the "dev" script above
 A root task runs in the repo root, so devusher reads `./devusher.json`. To use another file, put
 the path in the script: `"devusher": "devusher config/devusher.json"`.
 
+With this task in `turbo.json`, `turbo devusher` (or `turbo run //#devusher`) runs devusher alone,
+and arguments go after `--`: `turbo devusher -- --list`. Without it, Turbo stops with
+`Could not find task`.
+
 ### Option 2: a workspace package
 
 A small package, for example `tools/devusher/package.json`, whose `dev` script runs devusher:
@@ -122,7 +129,7 @@ explicitly still works: `"dev": "devusher ../../devusher.json"`, relative to the
 | You do | Result |
 |---|---|
 | `turbo dev` (or `turbo run dev //#devusher`) | The apps start and the devusher window opens next to them. Turbo does not complain about the persistent task. |
-| Quit devusher (close its window or `Cmd+Q`) | devusher exits with code 0, so only its task ends and Turbo counts it as successful. The apps keep running. Turbo does not restart devusher: run `devusher` in another terminal to open it again. |
+| Quit devusher (close its window or `Cmd+Q`) | devusher exits with code 0, so only its task ends and Turbo counts it as successful. The apps keep running. Turbo does not restart devusher: run `pnpm devusher` in another terminal to open it again. |
 | `Ctrl+C` in the Turbo terminal | Turbo stops every task, devusher included; devusher exits within about a second. |
 
 Turbo's TUI (`--ui=tui`) works too (tried with option 2): devusher is one more task in its list.
@@ -132,7 +139,7 @@ Turbo's TUI (`--ui=tui`) works too (tried with option 2): devusher is one more t
 
 - **A broken config stops everything.** If devusher exits with an error (for example exit code 1
   for an invalid `devusher.json`), Turbo treats it as a failed task and stops the whole run, apps
-  included. Run `devusher --check` after editing the config, or start Turbo with `--continue`:
+  included. Run `pnpm devusher --check` after editing the config, or start Turbo with `--continue`:
   the apps then keep running and Turbo prints `command finished with error, but continuing...`.
   `--continue` applies to every task, not only devusher's.
 - **Turbo prefixes devusher's output.** Config errors, warnings and `--verbose` lines appear in

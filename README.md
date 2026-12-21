@@ -9,6 +9,7 @@
 
 <p align="center">
   <a href="https://github.com/tulu/devusher/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/tulu/devusher/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://www.npmjs.com/package/devusher"><img alt="npm" src="https://img.shields.io/npm/v/devusher"></a>
   <a href="CHANGELOG.md"><img alt="Version" src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftulu%2Fdevusher%2Fmain%2FCargo.toml&query=%24.package.version&label=version&color=blue"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <a href="https://www.rust-lang.org"><img alt="Built with Rust" src="https://img.shields.io/badge/built%20with-Rust-orange"></a>
@@ -27,7 +28,7 @@
 </p>
 
 > [!NOTE]
-> devusher is in early development: it is not published yet and runs on macOS only for now.
+> devusher is in early development and runs on macOS on Apple Silicon only for now.
 
 ## 🤔 Why devusher
 
@@ -53,22 +54,22 @@ It only observes: it never starts, stops or restarts your processes, so it works
 
 ## 🚀 Quick start
 
-Build it from source with a stable Rust toolchain ([rustup](https://rustup.rs)):
+Install it as a dev dependency, write the config and open the window:
 
 ```sh
-git clone https://github.com/tulu/devusher.git
-cd devusher
-cargo build --release
-# the binary is target/release/devusher
+pnpm add -D devusher   # or: npm i -D devusher
+pnpm devusher init     # writes devusher.json from your workspace packages
+pnpm devusher          # opens the window
 ```
 
-Packaging as `npm i -D devusher` is planned. Platform support: macOS on Apple Silicon (developed
-on macOS 26; other macOS versions and Intel Macs have not been tried). Windows and Linux are
-planned.
+No script is needed: pnpm runs `devusher` from `node_modules/.bin`. With npm, write
+`npx devusher` instead of `pnpm devusher`.
 
-To start from your workspace packages, run `devusher init` in your monorepo root: it writes a
-`devusher.json` with every app whose `dev` script sets a port (see the
-[command line](docs/cli.md#init)). Or write it by hand.
+Platform support: macOS on Apple Silicon (developed on macOS 26; other macOS versions and Intel
+Macs have not been tried). Windows and Linux are planned.
+
+`devusher init`, run in your monorepo root, writes a `devusher.json` with every app whose `dev`
+script sets a port (see the [command line](docs/cli.md#init)). Or write it by hand.
 
 Create a `devusher.json` in your project root:
 
@@ -86,12 +87,24 @@ Create a `devusher.json` in your project root:
 and run it from that directory:
 
 ```sh
-devusher                  # reads ./devusher.json
-devusher path/to/config   # or pass a path
+pnpm devusher                  # reads ./devusher.json
+pnpm devusher path/to/config   # or pass a path
 ```
 
 devusher looks for devusher.json in the current directory and then up to the repository root, so
 you can run it from any folder of the repo.
+
+### Build from source
+
+For contributors, or to try an unreleased change. You need a stable Rust toolchain
+([rustup](https://rustup.rs)):
+
+```sh
+git clone https://github.com/tulu/devusher.git
+cd devusher
+cargo build --release
+# the binary is target/release/devusher
+```
 
 ## 🧩 Next to your dev command
 
@@ -103,7 +116,7 @@ and open devusher beside it:
 pnpm dev        # or whatever starts your apps
 
 # terminal 2
-devusher
+pnpm devusher
 ```
 
 Services that are not up yet show as red, and their tabs load by themselves as soon as they answer.
@@ -112,8 +125,8 @@ To start both with one command, see [Launch devusher next to your dev command](d
 ## 🔎 In scripts and CI
 
 ```sh
-devusher --check         # one line per service; exit code 3 if any is down
-devusher --check --json  # the same, as JSON
+pnpm devusher --check         # one line per service; exit code 3 if any is down
+pnpm devusher --check --json  # the same, as JSON
 ```
 
 See the [command line](docs/cli.md) and the [JSON output](docs/json-output.md) reference.
