@@ -60,9 +60,9 @@ Macs and Rosetta accept. To try them in a
 monorepo, install both tarballs in one command, with absolute paths:
 
 ```sh
-pnpm add -D -w /abs/path/dist/npm/devusher-0.1.2.tgz /abs/path/dist/npm/devusher-darwin-arm64-0.1.2.tgz
+pnpm add -D -w /abs/path/dist/npm/devusher-0.1.3.tgz /abs/path/dist/npm/devusher-darwin-arm64-0.1.3.tgz
 # or, with npm workspaces
-npm install -D /abs/path/dist/npm/devusher-0.1.2.tgz /abs/path/dist/npm/devusher-darwin-arm64-0.1.2.tgz
+npm install -D /abs/path/dist/npm/devusher-0.1.3.tgz /abs/path/dist/npm/devusher-darwin-arm64-0.1.3.tgz
 pnpm devusher --version     # or: npx --no-install devusher --version
 ```
 
@@ -90,15 +90,15 @@ manual, done by the owner with `npm publish`:
 
 - [ ] `main` is green, and `CHANGELOG.md`, `Cargo.toml` and the three `package.json` files
   (including the optional dependencies) agree on the version.
-- [ ] Tag the merge commit and push the tag: `git tag v0.1.2 <merge commit>`,
-  `git push origin v0.1.2`. The push runs the Release workflow, which fails if the tag is not
+- [ ] Tag the merge commit and push the tag: `git tag v0.1.3 <merge commit>`,
+  `git push origin v0.1.3`. The push runs the Release workflow, which fails if the tag is not
   `v` followed by the `Cargo.toml` version. To build without a tag, run it by hand:
   `gh workflow run release.yml --ref main`.
 - [ ] When the run is green, download its three artifacts (`devusher-darwin-arm64`,
   `devusher-darwin-x64`, `devusher`; kept 14 days). Each one is a directory holding one tarball:
 
   ```sh
-  gh run list --workflow release.yml --branch v0.1.2   # the run of the tag
+  gh run list --workflow release.yml --branch v0.1.3   # the run of the tag
   gh run download <run-id> --dir dist/release
   shasum -a 256 dist/release/*/*.tgz                   # compare with the run summary
   ```
@@ -118,9 +118,9 @@ manual, done by the owner with `npm publish`:
   when `devusher` is installed (use `dist/npm/` paths for a local build):
 
   ```sh
-  npm publish dist/release/devusher-darwin-arm64/devusher-darwin-arm64-0.1.2.tgz
-  npm publish dist/release/devusher-darwin-x64/devusher-darwin-x64-0.1.2.tgz
-  npm publish dist/release/devusher/devusher-0.1.2.tgz
+  npm publish dist/release/devusher-darwin-arm64/devusher-darwin-arm64-0.1.3.tgz
+  npm publish dist/release/devusher-darwin-x64/devusher-darwin-x64-0.1.3.tgz
+  npm publish dist/release/devusher/devusher-0.1.3.tgz
   ```
 
   npm asks for the 2FA code. A published version cannot be changed or reused, only deprecated.

@@ -1,6 +1,6 @@
 [package]
 name = "devusher"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 # The only toolchain devusher has been built with. Dependencies declare 1.87
 # at most, but older toolchains are untested.
