@@ -31,8 +31,7 @@ Running the three commands from "Build and test" locally before pushing avoids r
 
 `npm/` holds two packages: `devusher`, a small Node shim (`bin/devusher.js`, no dependencies, no
 install scripts) that finds and runs the binary, and `devusher-darwin-arm64`, which contains the
-binary and is an optional dependency of `devusher`. Both are `"private": true`: nothing is
-published yet.
+binary and is an optional dependency of `devusher`. Publishing is manual, see "Releasing" below.
 
 ```sh
 (cd npm/devusher && npm test)   # shim tests, with node --test
@@ -50,9 +49,9 @@ It prints their paths, sizes and the `codesign -dv` of the packed binary. To try
 monorepo, install both tarballs in one command, with absolute paths:
 
 ```sh
-pnpm add -D -w /abs/path/dist/npm/devusher-0.0.1.tgz /abs/path/dist/npm/devusher-darwin-arm64-0.0.1.tgz
+pnpm add -D -w /abs/path/dist/npm/devusher-0.1.0.tgz /abs/path/dist/npm/devusher-darwin-arm64-0.1.0.tgz
 # or, with npm workspaces
-npm install -D /abs/path/dist/npm/devusher-0.0.1.tgz /abs/path/dist/npm/devusher-darwin-arm64-0.0.1.tgz
+npm install -D /abs/path/dist/npm/devusher-0.1.0.tgz /abs/path/dist/npm/devusher-darwin-arm64-0.1.0.tgz
 pnpm exec devusher --version     # or: npx --no-install devusher --version
 ```
 
@@ -60,6 +59,26 @@ The platform tarball is needed: pnpm and npm look up the optional dependency on 
 a 404 and skip it without a warning. With only `devusher` installed, the shim prints
 `devusher: devusher-darwin-arm64 is not installed ...` and exits with 1. To run another binary
 through the shim during development, set `DEVUSHER_BINARY` to its absolute path.
+
+## Releasing
+
+The owner releases by hand; nothing is automated:
+
+- [ ] `main` is green, and `CHANGELOG.md`, `Cargo.toml` and both `package.json` files (including
+  the optional dependency) agree on the version.
+- [ ] Run `scripts/build-npm.sh` on macOS arm64; check the tarball names, sizes and the
+  `codesign -dv` output.
+- [ ] The names are free and the account is ready: `npm view devusher` and
+  `npm view devusher-darwin-arm64` return 404 (not published), and `npm whoami` works.
+- [ ] Publish the platform package first, then the main one, so the optional dependency exists
+  when `devusher` is installed: `npm publish dist/npm/devusher-darwin-arm64-0.1.0.tgz`, then
+  `npm publish dist/npm/devusher-0.1.0.tgz`. npm asks for the 2FA code. A published version
+  cannot be changed or reused, only deprecated.
+- [ ] In a scratch project, `pnpm add -D devusher` and `pnpm exec devusher --version`.
+- [ ] Tag and release: `git tag v0.1.0 <merge commit>`, `git push origin v0.1.0`, and a GitHub
+  release with the CHANGELOG section.
+- [ ] In a separate PR, update the README: replace the "early development, not published yet"
+  note and the "npm packaging is planned" line with the real install commands.
 
 ## Code layout
 
