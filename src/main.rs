@@ -151,9 +151,10 @@ fn run_init(options: &InitOptions) -> ExitCode {
     if !options.force && path.symlink_metadata().is_ok() {
         return exists();
     }
-    let detection = init::detect(&init::Disk::new("."));
+    let tree = init::Disk::new(".");
+    let detection = init::detect(&tree);
     match init::write_config(&path, &init::config_json(&detection), options.force) {
-        Ok(()) => print_and_exit(&init::summary(&shown, &detection), 0),
+        Ok(()) => print_and_exit(&init::summary(&shown, &detection, init::runner(&tree)), 0),
         Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => exists(),
         Err(err) => {
             eprintln!("devusher: {}", init::write_error_message(&shown, &err));

@@ -1476,7 +1476,7 @@ devusher: wrote ./devusher.json (a starter template with 1 example service)
 No workspace packages found (pnpm-workspace.yaml, or \"workspaces\" in package.json), so it has \
 one example service, \"Web\" on http://localhost:3000.
 Replace it with your services (see docs/configuration.md).
-Next: run `devusher --check`, then `devusher`. To start it with your dev command, see docs/launching.md.
+Next: run `npx devusher --check`, then `npx devusher`. To start it with your dev command, see docs/launching.md.
 "
     );
     assert_eq!(dir.read("devusher.json"), TEMPLATE);
@@ -1508,7 +1508,7 @@ devusher: wrote ./devusher.json (3 services)
 No port found for: apps/mcp, packages/ui. Add them to devusher.json by hand
 (see docs/configuration.md).
 Skipped entries: pnpm-workspace.yaml: \"!**/test/**\" (exclusions are not supported).
-Next: run `devusher --check`, then `devusher`. To start it with your dev command, see docs/launching.md.
+Next: run `pnpm devusher --check`, then `pnpm devusher`. To start it with your dev command, see docs/launching.md.
 "
     );
     let list = devusher(&dir.0, &["--list"]);
@@ -1553,7 +1553,7 @@ devusher: wrote devusher.json (2 services)
   web   apps  http://localhost:5173  from apps/web (scripts.dev)
 No port found for: tools/devusher. Add them to devusher.json by hand
 (see docs/configuration.md).
-Next: run `devusher --check devusher.json`, then `devusher devusher.json`. To start it with your dev command, see docs/launching.md.
+Next: run `npx devusher --check devusher.json`, then `npx devusher devusher.json`. To start it with your dev command, see docs/launching.md.
 "
     );
     let list = devusher(&dir.0, &["--list", "--json"]);
@@ -1609,7 +1609,7 @@ fn init_writes_to_the_given_path_and_a_config_named_init_still_loads() {
     assert_eq!(run.code, 0, "{}", run.stderr);
     assert!(run
         .stdout
-        .contains("Next: run `devusher --check config/dev.json`"));
+        .contains("Next: run `pnpm devusher --check config/dev.json`"));
     assert!(!dir.0.join("devusher.json").exists());
     assert_eq!(devusher(&dir.0, &["--list", "config/dev.json"]).code, 0);
 
@@ -1771,7 +1771,7 @@ No port found for: apps/api. Add them to devusher.json by hand
 (see docs/configuration.md).
 Skipped entries: pnpm-workspace.yaml: \"plugins/pkg-*\" (only directories and whole-segment * \
 are supported).
-Next: run `devusher --check`, then `devusher`. To start it with your dev command, see docs/launching.md.
+Next: run `pnpm devusher --check`, then `pnpm devusher`. To start it with your dev command, see docs/launching.md.
 "
     );
     assert_eq!(

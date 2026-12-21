@@ -106,6 +106,9 @@ as the first argument: a config file named `init` is still opened with `devusher
 `init` reads pnpm and npm workspaces (`pnpm-workspace.yaml`, `workspaces` in package.json); it does
 not depend on Turborepo or any other tool.
 
+The closing hint suggests `pnpm devusher` when the scanned directory has a `pnpm-workspace.yaml`
+or `pnpm-lock.yaml`, and `npx devusher` otherwise, so the commands work with a local install.
+
 | Option | Meaning |
 |---|---|
 | `[path]` | Where to write. Defaults to `./devusher.json`. |
@@ -153,7 +156,7 @@ devusher: wrote ./devusher.json (3 services)
 No port found for: apps/mcp, packages/ui. Add them to devusher.json by hand
 (see docs/configuration.md).
 Skipped entries: pnpm-workspace.yaml: "!**/test/**" (exclusions are not supported).
-Next: run `devusher --check`, then `devusher`. To start it with your dev command, see docs/launching.md.
+Next: run `pnpm devusher --check`, then `pnpm devusher`. To start it with your dev command, see docs/launching.md.
 $ devusher init
 devusher: ./devusher.json already exists (use --force to overwrite)
 ```
