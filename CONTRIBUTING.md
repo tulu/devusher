@@ -49,9 +49,9 @@ It prints their paths, sizes and the `codesign -dv` of the packed binary. To try
 monorepo, install both tarballs in one command, with absolute paths:
 
 ```sh
-pnpm add -D -w /abs/path/dist/npm/devusher-0.1.0.tgz /abs/path/dist/npm/devusher-darwin-arm64-0.1.0.tgz
+pnpm add -D -w /abs/path/dist/npm/devusher-0.1.1.tgz /abs/path/dist/npm/devusher-darwin-arm64-0.1.1.tgz
 # or, with npm workspaces
-npm install -D /abs/path/dist/npm/devusher-0.1.0.tgz /abs/path/dist/npm/devusher-darwin-arm64-0.1.0.tgz
+npm install -D /abs/path/dist/npm/devusher-0.1.1.tgz /abs/path/dist/npm/devusher-darwin-arm64-0.1.1.tgz
 pnpm devusher --version     # or: npx --no-install devusher --version
 ```
 
@@ -71,11 +71,11 @@ The owner releases by hand; nothing is automated:
 - [ ] The names are free and the account is ready: `npm view devusher` and
   `npm view devusher-darwin-arm64` return 404 (not published), and `npm whoami` works.
 - [ ] Publish the platform package first, then the main one, so the optional dependency exists
-  when `devusher` is installed: `npm publish dist/npm/devusher-darwin-arm64-0.1.0.tgz`, then
-  `npm publish dist/npm/devusher-0.1.0.tgz`. npm asks for the 2FA code. A published version
+  when `devusher` is installed: `npm publish dist/npm/devusher-darwin-arm64-0.1.1.tgz`, then
+  `npm publish dist/npm/devusher-0.1.1.tgz`. npm asks for the 2FA code. A published version
   cannot be changed or reused, only deprecated.
 - [ ] In a scratch project, `pnpm add -D devusher` and `pnpm devusher --version`.
-- [ ] Tag and release: `git tag v0.1.0 <merge commit>`, `git push origin v0.1.0`, and a GitHub
+- [ ] Tag and release: `git tag v0.1.1 <merge commit>`, `git push origin v0.1.1`, and a GitHub
   release with the CHANGELOG section.
 - [x] In a separate PR, update the README: replace the "early development, not published yet"
   note and the "npm packaging is planned" line with the real install commands.

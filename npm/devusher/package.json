@@ -1,6 +1,6 @@
 {
   "name": "devusher",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "One window for all your local dev services: vertical tabs and live status dots.",
   "keywords": [
     "dev",
@@ -29,7 +29,7 @@
     "test": "node --test test/"
   },
   "optionalDependencies": {
-    "devusher-darwin-arm64": "0.1.0"
+    "devusher-darwin-arm64": "0.1.1"
   },
   "engines": {
     "node": ">=18"

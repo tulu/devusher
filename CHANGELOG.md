@@ -7,10 +7,15 @@ breaking changes).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-21
+
 ### Changed
 
 - The hint printed by `devusher init` now uses `pnpm devusher` or `npx devusher` so the suggested
   commands work with a local install.
+- The README and docs now show installing from npm (`pnpm add -D devusher`) and running it as
+  `pnpm devusher` or `npx devusher`, with a note that devusher currently runs on macOS on Apple
+  Silicon only.
 
 ## [0.1.0] - 2026-12-21
 
@@ -59,4 +64,6 @@ breaking changes).
 - A JSON array is no longer accepted in place of an object, for the whole config or for a service.
 - Control characters (including bidi controls) in `name` and `group` are rejected.
 
-<!-- Add the [Unreleased] comparison link footer (e.g. [Unreleased]: .../compare/v0.1.0...HEAD) once the first tag exists. -->
+[Unreleased]: https://github.com/tulu/devusher/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/tulu/devusher/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/tulu/devusher/releases/tag/v0.1.0
