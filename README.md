@@ -28,7 +28,8 @@
 </p>
 
 > [!NOTE]
-> devusher is in early development and runs on macOS on Apple Silicon only for now.
+> devusher is in early development and runs on macOS (Apple Silicon and Intel) for now; Windows
+> and Linux are not supported yet.
 
 ## 🤔 Why devusher
 
@@ -65,8 +66,8 @@ pnpm devusher          # opens the window
 No script is needed: pnpm runs `devusher` from `node_modules/.bin`. With npm, write
 `npx devusher` instead of `pnpm devusher`.
 
-Platform support: macOS on Apple Silicon (developed on macOS 26; other macOS versions and Intel
-Macs have not been tried). Windows and Linux are planned.
+Platform support: devusher runs on macOS (Apple Silicon and Intel) for now; Windows and Linux are
+not supported yet. It is developed on macOS 26; other macOS versions have not been tried.
 
 `devusher init`, run in your monorepo root, writes a `devusher.json` with every app whose `dev`
 script sets a port (see the [command line](docs/cli.md#init)). Or write it by hand.

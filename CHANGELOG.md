@@ -7,6 +7,16 @@ breaking changes).
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-21
+
+### Added
+
+- macOS on Intel (x86_64) is now supported, with the new npm package `devusher-darwin-x64`.
+
+### Changed
+
+- The npm packages are now built by the Release GitHub Actions workflow.
+
 ## [0.1.1] - 2026-12-21
 
 ### Changed
@@ -64,6 +74,7 @@ breaking changes).
 - A JSON array is no longer accepted in place of an object, for the whole config or for a service.
 - Control characters (including bidi controls) in `name` and `group` are rejected.
 
-[Unreleased]: https://github.com/tulu/devusher/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/tulu/devusher/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/tulu/devusher/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/tulu/devusher/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/tulu/devusher/releases/tag/v0.1.0
