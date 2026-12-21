@@ -52,7 +52,7 @@ monorepo, install both tarballs in one command, with absolute paths:
 pnpm add -D -w /abs/path/dist/npm/devusher-0.1.0.tgz /abs/path/dist/npm/devusher-darwin-arm64-0.1.0.tgz
 # or, with npm workspaces
 npm install -D /abs/path/dist/npm/devusher-0.1.0.tgz /abs/path/dist/npm/devusher-darwin-arm64-0.1.0.tgz
-pnpm exec devusher --version     # or: npx --no-install devusher --version
+pnpm devusher --version     # or: npx --no-install devusher --version
 ```
 
 The platform tarball is needed: pnpm and npm look up the optional dependency on the registry, get
@@ -74,10 +74,10 @@ The owner releases by hand; nothing is automated:
   when `devusher` is installed: `npm publish dist/npm/devusher-darwin-arm64-0.1.0.tgz`, then
   `npm publish dist/npm/devusher-0.1.0.tgz`. npm asks for the 2FA code. A published version
   cannot be changed or reused, only deprecated.
-- [ ] In a scratch project, `pnpm add -D devusher` and `pnpm exec devusher --version`.
+- [ ] In a scratch project, `pnpm add -D devusher` and `pnpm devusher --version`.
 - [ ] Tag and release: `git tag v0.1.0 <merge commit>`, `git push origin v0.1.0`, and a GitHub
   release with the CHANGELOG section.
-- [ ] In a separate PR, update the README: replace the "early development, not published yet"
+- [x] In a separate PR, update the README: replace the "early development, not published yet"
   note and the "npm packaging is planned" line with the real install commands.
 
 ## Code layout

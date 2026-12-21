@@ -7,6 +7,9 @@ devusher [options] [path]
 devusher init [--force] [path]
 ```
 
+With devusher installed as a dev dependency, run these as `pnpm devusher ...` (npm:
+`npx devusher ...`); package scripts can write plain `devusher`.
+
 `devusher init` writes a starter config; see [init](#init).
 
 | Option | Meaning |
