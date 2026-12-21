@@ -1,0 +1,26 @@
+{
+  "name": "devusher-darwin-x64",
+  "version": "0.1.1",
+  "description": "The devusher binary for macOS on Intel. Install devusher, not this package.",
+  "homepage": "https://github.com/tulu/devusher#readme",
+  "bugs": "https://github.com/tulu/devusher/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tulu/devusher.git"
+  },
+  "license": "MIT",
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "files": [
+    "bin/devusher",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  }
+}

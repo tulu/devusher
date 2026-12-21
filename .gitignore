@@ -29,4 +29,5 @@ rustc-ice-*.txt
 # npm packages built locally by scripts/build-npm.sh
 dist/
 npm/devusher-darwin-arm64/bin/
+npm/devusher-darwin-x64/bin/
 npm/*/LICENSE

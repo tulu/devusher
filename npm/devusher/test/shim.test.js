@@ -97,9 +97,40 @@ test("the binary of the platform package is found", () => {
   assert.deepEqual(requests, ["devusher-darwin-arm64/bin/devusher"]);
 });
 
+test("the binary of the Intel platform package is found", () => {
+  const requests = [];
+  const result = resolveBinary({
+    platform: "darwin",
+    arch: "x64",
+    env: {},
+    resolve: (request) => {
+      requests.push(request);
+      return `/repo/node_modules/${request}`;
+    },
+  });
+  assert.deepEqual(result, { path: "/repo/node_modules/devusher-darwin-x64/bin/devusher" });
+  assert.deepEqual(requests, ["devusher-darwin-x64/bin/devusher"]);
+});
+
 test("a missing platform package on a supported platform says it is not installed", () => {
   const result = resolveBinary({ platform: "darwin", arch: "arm64", env: {}, resolve: noResolve });
   assert.match(result.error, /^devusher: devusher-darwin-arm64 is not installed/);
+});
+
+test("a missing Intel platform package says it is not installed", () => {
+  const result = resolveBinary({ platform: "darwin", arch: "x64", env: {}, resolve: noResolve });
+  assert.match(result.error, /^devusher: devusher-darwin-x64 is not installed/);
+});
+
+test("an Intel platform package without its binary is a broken install", () => {
+  const result = resolveBinary({
+    platform: "darwin",
+    arch: "x64",
+    env: {},
+    resolve: (request) =>
+      request.endsWith("/package.json") ? `/repo/node_modules/${request}` : noResolve(request),
+  });
+  assert.match(result.error, /^devusher: broken install: devusher-darwin-x64 /);
 });
 
 test("a platform package without its binary is a broken install", () => {
@@ -118,8 +149,13 @@ test("an unsupported platform names the supported ones", () => {
   const result = resolveBinary({ platform: "linux", arch: "x64", env: {}, resolve: noResolve });
   assert.equal(
     result.error,
-    "devusher: no prebuilt binary for linux-x64 (supported: darwin-arm64). See https://github.com/tulu/devusher",
+    "devusher: no prebuilt binary for linux-x64 (supported: darwin-arm64, darwin-x64). See https://github.com/tulu/devusher",
   );
+});
+
+test("an unsupported macOS architecture is not mistaken for a supported one", () => {
+  const result = resolveBinary({ platform: "darwin", arch: "ia32", env: {}, resolve: noResolve });
+  assert.match(result.error, /^devusher: no prebuilt binary for darwin-ia32 /);
 });
 
 test("the shim passes the arguments and the exit code through, silently", () => {
