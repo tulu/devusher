@@ -27,6 +27,40 @@ Every pull request (and every push to `main`) runs GitHub Actions (`.github/work
 
 Running the three commands from "Build and test" locally before pushing avoids red PRs.
 
+## Building the npm package locally
+
+`npm/` holds two packages: `devusher`, a small Node shim (`bin/devusher.js`, no dependencies, no
+install scripts) that finds and runs the binary, and `devusher-darwin-arm64`, which contains the
+binary and is an optional dependency of `devusher`. Both are `"private": true`: nothing is
+published yet.
+
+```sh
+(cd npm/devusher && npm test)   # shim tests, with node --test
+scripts/build-npm.sh            # macOS on Apple Silicon only; never publishes
+```
+
+The script checks that both `package.json` files (and the optional dependency) have the version
+of `Cargo.toml`, runs `cargo build --release --locked`, copies the binary and `LICENSE` into
+`npm/`, and writes two tarballs, ignored by git:
+
+- `dist/npm/devusher-<version>.tgz`
+- `dist/npm/devusher-darwin-arm64-<version>.tgz`
+
+It prints their paths, sizes and the `codesign -dv` of the packed binary. To try them in a
+monorepo, install both tarballs in one command, with absolute paths:
+
+```sh
+pnpm add -D -w /abs/path/dist/npm/devusher-0.0.1.tgz /abs/path/dist/npm/devusher-darwin-arm64-0.0.1.tgz
+# or, with npm workspaces
+npm install -D /abs/path/dist/npm/devusher-0.0.1.tgz /abs/path/dist/npm/devusher-darwin-arm64-0.0.1.tgz
+pnpm exec devusher --version     # or: npx --no-install devusher --version
+```
+
+The platform tarball is needed: pnpm and npm look up the optional dependency on the registry, get
+a 404 and skip it without a warning. With only `devusher` installed, the shim prints
+`devusher: devusher-darwin-arm64 is not installed ...` and exits with 1. To run another binary
+through the shim during development, set `DEVUSHER_BINARY` to its absolute path.
+
 ## Code layout
 
 - `src/platform/` is the only place in production code with `#[cfg(target_os = ...)]` or
