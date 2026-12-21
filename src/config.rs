@@ -2,6 +2,7 @@
 //!
 //! Everything here is pure (no GUI, no network) so it is unit tested.
 
+mod discover;
 mod json;
 
 use std::fmt;
@@ -14,10 +15,15 @@ use crate::health::{
     is_https_url, parse_url_address, request_target, Check, Target, UrlError, DEFAULT_HTTP_TIMEOUT,
 };
 use crate::text::{has_control_characters, sanitize, sanitize_path};
+pub use discover::{discover_on_disk, Discovery};
 use json::Json;
 
 /// Default config file, relative to the working directory.
 pub const DEFAULT_CONFIG_PATH: &str = "./devusher.json";
+
+/// Second line of the missing-config message, indented.
+const MISSING_CONFIG_HINT: &str =
+    "Create one (see the README) or pass a path: devusher path/to/devusher.json";
 
 /// Accepted range of `timeout_ms`, in milliseconds.
 pub const TIMEOUT_MS_RANGE: std::ops::RangeInclusive<i64> = 100..=30_000;
@@ -314,12 +320,25 @@ pub fn is_missing_default_config(explicit_path: bool, kind: io::ErrorKind) -> bo
 pub fn load_error_message(err: &LoadError, explicit_path: bool) -> String {
     match err {
         LoadError::Read { kind, .. } if is_missing_default_config(explicit_path, *kind) => {
-            format!(
-                "no config found at {DEFAULT_CONFIG_PATH}\n  \
-                 Create one (see the README) or pass a path: devusher path/to/devusher.json"
-            )
+            missing_config_message(None)
         }
         other => other.to_string(),
+    }
+}
+
+/// The text printed (after the `devusher: ` prefix) when no path was given
+/// and no config was found: two lines, the second indented. `searched` is the
+/// starting directory and the repository root when the search went above the
+/// starting directory; `None` when only the current directory was checked.
+pub fn missing_config_message(searched: Option<(&Path, &Path)>) -> String {
+    match searched {
+        None => format!("no config found at {DEFAULT_CONFIG_PATH}\n  {MISSING_CONFIG_HINT}"),
+        Some((start, root)) => format!(
+            "no devusher.json found in {} or its parent directories up to {}\n  \
+             {MISSING_CONFIG_HINT}",
+            sanitize_path(&start.display().to_string()),
+            sanitize_path(&root.display().to_string())
+        ),
     }
 }
 

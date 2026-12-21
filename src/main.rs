@@ -28,7 +28,10 @@ use tao::window::WindowBuilder;
 
 use crate::app::App;
 use crate::cli::{Command, InitOptions, Mode, Options};
-use crate::config::{load_error_message, warning_message, Config, DEFAULT_CONFIG_PATH};
+use crate::config::{
+    discover_on_disk, load_error_message, missing_config_message, warning_message, Config,
+    Discovery, DEFAULT_CONFIG_PATH,
+};
 use crate::health::{
     check_all, spawn_health_thread, Report, Status, CHECK_ONCE_TIMEOUT, POLL_INTERVAL,
 };
@@ -75,8 +78,8 @@ fn main() -> ExitCode {
         }
     };
 
-    let config = match load_config(&options) {
-        Ok(config) => config,
+    let (path, config) = match load_config(&options) {
+        Ok(loaded) => loaded,
         Err(code) => return ExitCode::from(code),
     };
 
@@ -92,25 +95,37 @@ fn main() -> ExitCode {
         Mode::Check => check_once(&config, options.json),
         Mode::Window => {
             let log = Logger::new(options.verbose);
-            log.log(config_loaded(&config_path(&options), &config.services));
+            log.log(config_loaded(&path, &config.services));
             run_window(config, log)
         }
     }
 }
 
-/// The config file named by the options, or the default one.
-fn config_path(options: &Options) -> PathBuf {
-    options
-        .config
-        .clone()
-        .unwrap_or_else(|| PathBuf::from(DEFAULT_CONFIG_PATH))
+/// The config file named by the options or, without one, the `devusher.json`
+/// found from the current directory up to the repository root. Prints the
+/// error when none is found.
+fn config_path(options: &Options) -> Result<PathBuf, u8> {
+    if let Some(path) = &options.config {
+        return Ok(path.clone());
+    }
+    let Ok(cwd) = std::env::current_dir() else {
+        return Ok(PathBuf::from(DEFAULT_CONFIG_PATH));
+    };
+    match discover_on_disk(&cwd) {
+        Discovery::Found(path) => Ok(path),
+        Discovery::NotFound { root } => {
+            let searched = root.as_deref().map(|root| (cwd.as_path(), root));
+            eprintln!("devusher: {}", missing_config_message(searched));
+            Err(EXIT_CONFIG)
+        }
+    }
 }
 
-/// Loads the config named by the options, printing the error on failure and
-/// the warnings on success.
-fn load_config(options: &Options) -> Result<Config, u8> {
+/// Loads the config named by the options (or found), printing the error on
+/// failure and the warnings on success. Returns the path as shown.
+fn load_config(options: &Options) -> Result<(PathBuf, Config), u8> {
     let explicit = options.config.is_some();
-    let path = config_path(options);
+    let path = config_path(options)?;
     let config = Config::load(&path).map_err(|err| {
         eprintln!("devusher: {}", load_error_message(&err, explicit));
         EXIT_CONFIG
@@ -118,7 +133,7 @@ fn load_config(options: &Options) -> Result<Config, u8> {
     for warning in &config.warnings {
         eprintln!("devusher: warning: {}", warning_message(&path, warning));
     }
-    Ok(config)
+    Ok((path, config))
 }
 
 /// `devusher init`: scans the current directory and writes the config file,

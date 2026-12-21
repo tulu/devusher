@@ -415,6 +415,8 @@ fn help_lists_every_option_and_exit_code() {
     let help = help_text();
     for needle in [
         "[path]",
+        "config file (default ./devusher.json, or the nearest\n                       \
+         one in a parent directory up to the repository root)",
         "--config <path>",
         "--config=<path>",
         "-c,",

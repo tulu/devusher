@@ -90,6 +90,9 @@ devusher                  # reads ./devusher.json
 devusher path/to/config   # or pass a path
 ```
 
+devusher looks for devusher.json in the current directory and then up to the repository root, so
+you can run it from any folder of the repo.
+
 ## 🧩 Next to your dev command
 
 devusher does not start anything, so it works next to any dev command. Keep your usual command

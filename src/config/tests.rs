@@ -461,6 +461,41 @@ fn missing_default_config_message_explains_how_to_fix_it() {
 }
 
 #[test]
+fn missing_config_message_says_where_it_looked() {
+    assert_eq!(
+        missing_config_message(None),
+        "no config found at ./devusher.json\n  \
+         Create one (see the README) or pass a path: devusher path/to/devusher.json"
+    );
+    assert_eq!(
+        missing_config_message(Some((
+            Path::new("/work/acme/apps/web"),
+            Path::new("/work/acme")
+        ))),
+        "no devusher.json found in /work/acme/apps/web or its parent directories up to \
+         /work/acme\n  \
+         Create one (see the README) or pass a path: devusher path/to/devusher.json"
+    );
+}
+
+#[test]
+fn missing_config_message_escapes_both_paths_in_full() {
+    let long = "d".repeat(150);
+    let start = format!("/work/{long}/a\n\u{1b}[2J\u{202e}b");
+    let root = format!("/work/{long}/r\u{7}");
+    let text = missing_config_message(Some((Path::new(&start), Path::new(&root))));
+    let (first, hint) = text.split_once('\n').unwrap();
+    assert_eq!(
+        first,
+        format!(
+            r"no devusher.json found in /work/{long}/a\n\u{{1b}}[2J\u{{202e}}b or its parent directories up to /work/{long}/r\u{{7}}"
+        )
+    );
+    assert!(!has_control_characters(first), "{first:?}");
+    assert!(hint.starts_with("  Create one"), "{hint:?}");
+}
+
+#[test]
 fn other_read_failures_keep_the_original_message() {
     let denied = read_error(DEFAULT_CONFIG_PATH, io::ErrorKind::PermissionDenied);
     assert_eq!(

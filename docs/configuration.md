@@ -17,16 +17,36 @@ Create a `devusher.json` in your project root:
 }
 ```
 
-Then, from that directory:
+Then, from that directory or any folder below it:
 
 ```sh
-devusher                 # reads ./devusher.json
+devusher                 # finds devusher.json (see below)
 devusher path/to/config  # or pass a path
 ```
 
 See [Command line](cli.md) for `--list`, `--check` and the other options.
 
-If there is no devusher.json in the current directory, devusher prints a hint and exits.
+Without a path, devusher looks for `devusher.json` in the current directory first. If it is not
+there and the current directory is inside a git repository, it looks in each parent directory, one
+at a time, up to the repository root: the nearest directory that contains `.git` (a directory, or
+a file in a git worktree), which is checked too. It never looks above the repository root, and
+outside a git repository it only checks the current directory. The first `devusher.json` that is a
+regular file wins (a symlink to one counts; a directory or a broken symlink is skipped). Messages
+show the file relative to where you ran devusher, for example `../../devusher.json`.
+
+Giving a path (`devusher path/to/config`, `-c` or `--config`) skips the search: that exact file
+is used.
+
+If no config is found, devusher prints a hint and exits with code 1. After searching parent
+directories the message says where it looked:
+
+```text
+devusher: no devusher.json found in /work/acme/apps/web or its parent directories up to /work/acme
+  Create one (see the README) or pass a path: devusher path/to/devusher.json
+```
+
+When only the current directory was checked (outside a git repository, or at the repository
+root), it says `devusher: no config found at ./devusher.json` instead, with the same hint.
 
 ## Fields
 
