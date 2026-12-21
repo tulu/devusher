@@ -11,6 +11,8 @@ on:
     paths:
       - .github/workflows/release.yml
       - scripts/build-npm.sh
+      - scripts/npm-readme.js
+      - README.md
       - "npm/**"
 
 concurrency:
@@ -184,11 +186,12 @@ jobs:
           '
           echo "VERSION=$version" >> "$GITHUB_ENV"
 
-      - name: Test the shim
+      - name: Test the shim and the README script
         run: node --test npm/devusher/test/*.test.js
 
       - name: Pack devusher
         run: |
+          node scripts/npm-readme.js "$GITHUB_SHA"
           cp LICENSE npm/devusher/LICENSE
           mkdir -p dist/npm
           (cd npm/devusher && npm pack --pack-destination "$GITHUB_WORKSPACE/dist/npm")

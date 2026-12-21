@@ -29,7 +29,7 @@ Running the three commands from "Build and test" locally before pushing avoids r
 
 `.github/workflows/release.yml` builds the npm tarballs on macOS (see "Releasing"). It runs on
 `v*` tags, by hand (`workflow_dispatch`), and on pull requests that change it,
-`scripts/build-npm.sh` or `npm/`. It never publishes.
+`scripts/build-npm.sh`, `scripts/npm-readme.js`, `README.md` or `npm/`. It never publishes.
 
 ## Building the npm package locally
 
@@ -39,16 +39,16 @@ install scripts) that finds and runs the binary, and `devusher-darwin-arm64` (Ap
 `devusher`. Publishing is manual, see "Releasing" below.
 
 ```sh
-(cd npm/devusher && npm test)                # shim tests, with node --test
+(cd npm/devusher && npm test)                # shim and README script tests, with node --test
 scripts/build-npm.sh                         # macOS only, for this Mac's architecture; never publishes
 scripts/build-npm.sh x86_64-apple-darwin     # or pick the target: aarch64-apple-darwin, x86_64-apple-darwin
 ```
 
 For a target other than this Mac's, add it once with `rustup target add <target>`. The script
 checks that the `package.json` files of `devusher` and of the target's platform package (and the
-optional dependency) have the version of `Cargo.toml`, runs
-`cargo build --release --locked --target <target>`, copies the binary and `LICENSE` into `npm/`,
-and writes two tarballs, ignored by git:
+optional dependency) have the version of `Cargo.toml`, generates the `devusher` README (see
+below), runs `cargo build --release --locked --target <target>`, copies the binary and `LICENSE`
+into `npm/`, and writes two tarballs, ignored by git:
 
 - `dist/npm/devusher-<version>.tgz`
 - `dist/npm/devusher-darwin-arm64-<version>.tgz` or `dist/npm/devusher-darwin-x64-<version>.tgz`
@@ -70,6 +70,18 @@ The platform tarball is needed: pnpm and npm look up the optional dependency on 
 a 404 and skip it without a warning. With only `devusher` installed, the shim prints
 `devusher: devusher-darwin-arm64 is not installed ...` and exits with 1. To run another binary
 through the shim during development, set `DEVUSHER_BINARY` to its absolute path.
+
+The README shown on npm is the root `README.md`. `npm/devusher/README.md` is generated (and ignored
+by git, like the `LICENSE` copies): `node scripts/npm-readme.js <commit sha>` copies the root
+README and rewrites every relative link to `https://github.com/tulu/devusher/blob/<sha>/...` (or
+`/tree/` for a directory) and every relative image to
+`https://raw.githubusercontent.com/tulu/devusher/<sha>/...`, leaving code, anchors and absolute
+URLs alone. GitHub alert markers such as `> [!NOTE]`, which npmjs.com does not render, become
+bold labels (`> **Note**`). It fails if a relative target does not exist in the repository, so a broken link stops
+the build. `scripts/build-npm.sh` passes the current commit (`git rev-parse HEAD`) and warns if
+`README.md` has uncommitted changes: the links point at the commit, not at the working tree. They
+only resolve once that commit is pushed to GitHub, so a tarball built from an unpushed commit has
+broken links and images on npm.
 
 ## Releasing
 
@@ -94,7 +106,12 @@ manual, done by the owner with `npm publish`:
   The run's page on GitHub (Actions tab, "Artifacts") offers the same files as zip downloads.
 - [ ] Fallback without the workflow: on macOS, `scripts/build-npm.sh aarch64-apple-darwin` and
   `scripts/build-npm.sh x86_64-apple-darwin` (see "Building the npm package locally") write the
-  same tarballs to `dist/npm/`; check their names, sizes and the `codesign -dv` output.
+  same tarballs to `dist/npm/`; check their names, sizes and the `codesign -dv` output. Build
+  from `main` after the merge, with a clean `README.md`, at a commit that is pushed.
+- [ ] The `devusher` tarball's README is the root README with its relative links pointing at the
+  commit it was built from (`$GITHUB_SHA` in the workflow). Publish only tarballs built from a
+  pushed commit (the tag's merge commit on `main`), or the links and images on npm will not
+  resolve. To check, `tar -xzOf <devusher tgz> package/README.md | head -40`.
 - [ ] The account is ready (`npm whoami` works), and the name of a platform package that was
   never published is free: `npm view devusher-darwin-x64` returns 404 before its first release.
 - [ ] Publish the platform packages first, then the main one, so the optional dependencies exist

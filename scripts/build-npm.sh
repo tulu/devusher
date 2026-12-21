@@ -92,6 +92,20 @@ if [[ "$mismatch" -ne 0 ]]; then
   exit 1
 fi
 
+# The packed README is the root README with its relative links pointing at this commit.
+if ! command -v git >/dev/null 2>&1; then
+  echo "build-npm: git is not available; it is needed for the commit the README links point at" >&2
+  exit 1
+fi
+if ! sha="$(git rev-parse --verify HEAD 2>/dev/null)"; then
+  echo "build-npm: git rev-parse HEAD failed; run this from a git checkout with at least one commit" >&2
+  exit 1
+fi
+if [[ -n "$(git status --porcelain -- README.md)" ]]; then
+  echo "build-npm: warning: README.md has uncommitted changes; the packed README links point at commit $sha, not at the working tree" >&2
+fi
+node scripts/npm-readme.js "$sha"
+
 if command -v rustup >/dev/null 2>&1; then
   installed_targets="$(rustup target list --installed)"
   if ! grep -qx "$target" <<<"$installed_targets"; then

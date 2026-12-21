@@ -31,3 +31,4 @@ dist/
 npm/devusher-darwin-arm64/bin/
 npm/devusher-darwin-x64/bin/
 npm/*/LICENSE
+npm/devusher/README.md
