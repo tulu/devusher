@@ -119,7 +119,7 @@ pub fn check_json(results: &[CheckResult]) -> String {
 
 /// Left-aligned columns separated by `COLUMN_GAP`. The last column is not
 /// padded, so lines have no trailing spaces. Widths count characters.
-fn table<const N: usize>(rows: &[[String; N]]) -> String {
+pub fn table<const N: usize>(rows: &[[String; N]]) -> String {
     let mut widths = [0; N];
     for row in rows {
         for (width, cell) in widths.iter_mut().zip(row) {

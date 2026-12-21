@@ -141,6 +141,7 @@ fn help_exits_0_and_lists_the_options() {
         "Exit codes:",
         "3  --check: at least one service is down",
         "Example:",
+        "devusher init [--force] [path]",
     ] {
         assert!(run.stdout.contains(needle), "missing {needle:?}");
     }
@@ -1162,5 +1163,411 @@ fn a_long_config_path_is_shown_in_full_in_every_mode() {
             "devusher: {file}: service #1 \"A\": \"tcp\" must be a port number between 1 and \
              65535 (the host is always localhost)\n"
         )
+    );
+}
+
+// --- devusher init ---
+
+impl TempDir {
+    /// Writes `contents` at `path` (relative, `/`-separated), creating its
+    /// directories.
+    fn file(&self, path: &str, contents: &str) {
+        let path = self.0.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    }
+
+    fn read(&self, path: &str) -> String {
+        fs::read_to_string(self.0.join(path)).unwrap()
+    }
+}
+
+fn package_json(name: &str, dev: &str) -> String {
+    format!(r#"{{"name":"{name}","private":true,"scripts":{{"dev":"{dev}","build":"tsc"}}}}"#)
+}
+
+const TEMPLATE: &str = r#"{
+  "services": [
+    {
+      "name": "Web",
+      "url": "http://localhost:3000"
+    }
+  ]
+}
+"#;
+
+/// The acme pnpm monorepo: three apps with a port, one without, a UI
+/// package without one, a package without a dev script and patterns that
+/// are skipped or match nothing.
+fn acme_pnpm(dir: &TempDir) {
+    dir.file(
+        "pnpm-workspace.yaml",
+        "packages:\n  - 'apps/*'\n  - \"packages/*\"\n  - '!**/test/**'\n  - missing/*\n",
+    );
+    dir.file(
+        "package.json",
+        r#"{"name":"acme","private":true,"scripts":{"dev":"pnpm -r --parallel dev"}}"#,
+    );
+    dir.file(
+        "apps/os/package.json",
+        &package_json("@acme/os", "next dev -p 3000"),
+    );
+    dir.file(
+        "apps/backoffice/package.json",
+        &package_json("@acme/backoffice", "next dev --port=3001"),
+    );
+    dir.file(
+        "apps/api/package.json",
+        &package_json("@acme/api", "PORT=4000 tsx watch src/index.ts"),
+    );
+    dir.file(
+        "apps/mcp/package.json",
+        &package_json("@acme/mcp", "tsx watch src/index.ts"),
+    );
+    dir.file(
+        "packages/ui/package.json",
+        &package_json("@acme/ui", "tsup --watch"),
+    );
+    dir.file("packages/config/package.json", r#"{"name":"@acme/config"}"#);
+}
+
+#[test]
+fn init_in_an_empty_directory_writes_the_template() {
+    let dir = TempDir::new("init-empty");
+    let run = devusher(&dir.0, &["init"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "\
+devusher: wrote ./devusher.json (a starter template with 1 example service)
+No workspace packages found (pnpm-workspace.yaml, or \"workspaces\" in package.json), so it has \
+one example service, \"Web\" on http://localhost:3000.
+Replace it with your services (see docs/configuration.md).
+Next: run `devusher --check`, then `devusher`. To start it with your dev command, see docs/launching.md.
+"
+    );
+    assert_eq!(dir.read("devusher.json"), TEMPLATE);
+    assert_eq!(
+        fs::read_dir(&dir.0).unwrap().count(),
+        1,
+        "only the config is written"
+    );
+    let list = devusher(&dir.0, &["--list"]);
+    assert_eq!(list.code, 0, "{}", list.stderr);
+    assert_eq!(list.stderr, "");
+    assert_eq!(list.stdout, "Web  -  http://localhost:3000  tcp  tab\n");
+}
+
+#[test]
+fn init_in_a_pnpm_monorepo() {
+    let dir = TempDir::new("init-pnpm");
+    acme_pnpm(&dir);
+    let run = devusher(&dir.0, &["init"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "\
+devusher: wrote ./devusher.json (3 services)
+  api         apps  http://localhost:4000  from apps/api (scripts.dev)
+  backoffice  apps  http://localhost:3001  from apps/backoffice (scripts.dev)
+  os          apps  http://localhost:3000  from apps/os (scripts.dev)
+No port found for: apps/mcp, packages/ui. Add them to devusher.json by hand
+(see docs/configuration.md).
+Skipped entries: pnpm-workspace.yaml: \"!**/test/**\" (exclusions are not supported).
+Next: run `devusher --check`, then `devusher`. To start it with your dev command, see docs/launching.md.
+"
+    );
+    let list = devusher(&dir.0, &["--list"]);
+    assert_eq!(list.code, 0, "{}", list.stderr);
+    assert_eq!(list.stderr, "");
+    assert_eq!(
+        list.stdout,
+        "\
+api         apps  http://localhost:4000  tcp  tab
+backoffice  apps  http://localhost:3001  tcp  tab
+os          apps  http://localhost:3000  tcp  tab
+"
+    );
+}
+
+#[test]
+fn init_in_an_npm_workspaces_monorepo() {
+    let dir = TempDir::new("init-npm");
+    dir.file(
+        "package.json",
+        r#"{"name":"acme","private":true,"workspaces":["apps/*","tools/devusher"]}"#,
+    );
+    dir.file(
+        "apps/web/package.json",
+        &package_json("@acme/web", "vite --port 5173"),
+    );
+    dir.file(
+        "apps/docs/package.json",
+        &package_json("@acme/docs", "astro dev --host 127.0.0.1 --port 4321"),
+    );
+    dir.file(
+        "tools/devusher/package.json",
+        &package_json("@acme/devusher", "devusher ../../devusher.json"),
+    );
+    let run = devusher(&dir.0, &["init", "devusher.json"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(
+        run.stdout,
+        "\
+devusher: wrote devusher.json (2 services)
+  docs  apps  http://localhost:4321  from apps/docs (scripts.dev)
+  web   apps  http://localhost:5173  from apps/web (scripts.dev)
+No port found for: tools/devusher. Add them to devusher.json by hand
+(see docs/configuration.md).
+Next: run `devusher --check devusher.json`, then `devusher devusher.json`. To start it with your dev command, see docs/launching.md.
+"
+    );
+    let list = devusher(&dir.0, &["--list", "--json"]);
+    assert_eq!(list.code, 0, "{}", list.stderr);
+    assert_eq!(
+        json(&list.stdout),
+        json!([
+            { "name": "docs", "group": "apps", "url": "http://localhost:4321", "tcp": null,
+              "check": "tcp", "has_tab": true },
+            { "name": "web", "group": "apps", "url": "http://localhost:5173", "tcp": null,
+              "check": "tcp", "has_tab": true }
+        ])
+    );
+}
+
+#[test]
+fn init_never_overwrites_without_force() {
+    let dir = TempDir::new("init-exists");
+    acme_pnpm(&dir);
+    dir.file("devusher.json", "keep me\n");
+    for args in [&["init"][..], &["init", "./devusher.json"]] {
+        let run = devusher(&dir.0, args);
+        assert_eq!(run.code, 1, "{args:?}");
+        assert_eq!(run.stdout, "", "{args:?}");
+        let shown = args.get(1).copied().unwrap_or("./devusher.json");
+        assert_eq!(
+            run.stderr,
+            format!("devusher: {shown} already exists (use --force to overwrite)\n")
+        );
+        assert_eq!(dir.read("devusher.json"), "keep me\n");
+    }
+
+    let run = devusher(&dir.0, &["init", "--force"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(
+        run.stdout
+            .starts_with("devusher: wrote ./devusher.json (3 services)\n"),
+        "{}",
+        run.stdout
+    );
+    assert!(dir
+        .read("devusher.json")
+        .contains("\"name\": \"backoffice\""));
+    assert_eq!(devusher(&dir.0, &["--check", "--json"]).stderr, "");
+}
+
+#[test]
+fn init_writes_to_the_given_path_and_a_config_named_init_still_loads() {
+    let dir = TempDir::new("init-path");
+    acme_pnpm(&dir);
+    fs::create_dir_all(dir.0.join("config")).unwrap();
+    let run = devusher(&dir.0, &["init", "config/dev.json"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(run
+        .stdout
+        .contains("Next: run `devusher --check config/dev.json`"));
+    assert!(!dir.0.join("devusher.json").exists());
+    assert_eq!(devusher(&dir.0, &["--list", "config/dev.json"]).code, 0);
+
+    dir.write("init", LIST_CONFIG);
+    for args in [
+        &["./init", "--list"][..],
+        &["--list", "init"],
+        &["-c", "init", "--list"],
+    ] {
+        let run = devusher(&dir.0, args);
+        assert_eq!(run.code, 0, "{args:?}: {}", run.stderr);
+        assert!(run.stdout.starts_with("Web "), "{args:?}");
+    }
+}
+
+#[test]
+fn init_cannot_write_into_a_missing_directory() {
+    let dir = TempDir::new("init-unwritable");
+    let run = devusher(&dir.0, &["init", "nope/devusher.json"]);
+    assert_eq!(run.code, 1);
+    assert_eq!(run.stdout, "");
+    assert!(
+        run.stderr
+            .starts_with("devusher: cannot write nope/devusher.json: "),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(run.stderr.lines().count(), 1);
+}
+
+#[test]
+fn init_help_and_usage_errors() {
+    let dir = TempDir::new("init-usage");
+    for flag in ["--help", "-h"] {
+        let run = devusher(&dir.0, &["init", flag]);
+        assert_eq!(run.code, 0);
+        assert_eq!(run.stderr, "");
+        assert!(run.stdout.starts_with("devusher init\n"), "{}", run.stdout);
+        assert!(run.stdout.contains("--force"));
+    }
+    let run = devusher(&dir.0, &["init", "-V"]);
+    assert_eq!(run.code, 0);
+    assert_eq!(
+        run.stdout,
+        format!("devusher {}\n", env!("CARGO_PKG_VERSION"))
+    );
+    for (args, message) in [
+        (&["init", "--x"][..], "unknown option '--x'"),
+        (&["init", "--list"], "unknown option '--list'"),
+        (&["init", "--force=1"], "unknown option '--force=1'"),
+        (&["init", "a.json", "b.json"], "give the path to write once"),
+    ] {
+        let run = devusher(&dir.0, args);
+        assert_eq!(run.code, 1, "{args:?}");
+        assert_eq!(run.stdout, "", "{args:?}");
+        assert_eq!(
+            run.stderr,
+            format!("devusher: {message}. Try: devusher init --help\n"),
+            "{args:?}"
+        );
+    }
+    assert_eq!(
+        fs::read_dir(&dir.0).unwrap().count(),
+        0,
+        "nothing was written"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn init_never_prints_repo_text_raw() {
+    let dir = TempDir::new("init-injection");
+    dir.file(
+        "pnpm-workspace.yaml",
+        &format!("packages:\n  - apps/*\n  - '!{HOSTILE}'\n"),
+    );
+    dir.file(
+        &format!("apps/{HOSTILE}/package.json"),
+        &package_json("x", "vite --port 3000"),
+    );
+    dir.file(
+        "apps/web/package.json",
+        r#"{"name":"w\u001b[2J","scripts":{"dev":"vite --port 3001"}}"#,
+    );
+    dir.file(
+        &format!("apps/z{HOSTILE}/package.json"),
+        &package_json("z", "vite"),
+    );
+    dir.file(
+        "apps/ok/package.json",
+        &package_json("@acme/ok", "vite --port 3002"),
+    );
+    let run = devusher(&dir.0, &["init"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    for line in run.stdout.lines() {
+        assert!(
+            !line.chars().any(|c| c.is_control()
+                || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')),
+            "{line:?}"
+        );
+    }
+    assert!(
+        run.stdout
+            .contains(r"No port found for: apps/zx\n\u{1b}[2J"),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        run.stdout
+            .contains("(its name or group has control characters)"),
+        "{}",
+        run.stdout
+    );
+    let list = devusher(&dir.0, &["--list"]);
+    assert_eq!(list.code, 0, "{}", list.stderr);
+    assert_eq!(
+        list.stdout,
+        "ok  apps  http://localhost:3002  tcp  tab\nx   apps  http://localhost:3000  tcp  tab\n"
+    );
+}
+
+#[test]
+fn init_reads_variable_defaults_and_nested_patterns() {
+    let dir = TempDir::new("init-nested");
+    dir.file(
+        "pnpm-workspace.yaml",
+        "packages:\n  - 'apps/*'\n  - 'plugins/*/*'\n  - 'plugins/pkg-*'\n",
+    );
+    dir.file(
+        "apps/web/package.json",
+        &package_json("@acme/web", "next dev --port ${WEB_PORT:-3000}"),
+    );
+    dir.file(
+        "apps/api/package.json",
+        &package_json("@acme/api", "tsx watch src/index.ts"),
+    );
+    dir.file(
+        "plugins/acme/docs/package.json",
+        &package_json("@acme/docs", "astro dev --port=${DOCS_PORT-4321}"),
+    );
+    dir.file(
+        "plugins/.cache/hidden/package.json",
+        &package_json("hidden", "vite --port 5000"),
+    );
+    dir.file(
+        "plugins/node_modules/dep/package.json",
+        &package_json("dep", "vite --port 5001"),
+    );
+    let run = devusher(&dir.0, &["init"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "\
+devusher: wrote ./devusher.json (2 services)
+  web   apps  http://localhost:3000  from apps/web (scripts.dev)
+  docs  acme  http://localhost:4321  from plugins/acme/docs (scripts.dev)
+No port found for: apps/api. Add them to devusher.json by hand
+(see docs/configuration.md).
+Skipped entries: pnpm-workspace.yaml: \"plugins/pkg-*\" (only directories and whole-segment * \
+are supported).
+Next: run `devusher --check`, then `devusher`. To start it with your dev command, see docs/launching.md.
+"
+    );
+    assert_eq!(
+        dir.read("devusher.json"),
+        r#"{
+  "services": [
+    {
+      "name": "web",
+      "group": "apps",
+      "url": "http://localhost:3000"
+    },
+    {
+      "name": "docs",
+      "group": "acme",
+      "url": "http://localhost:4321"
+    }
+  ]
+}
+"#
+    );
+    let list = devusher(&dir.0, &["--list"]);
+    assert_eq!(list.code, 0, "{}", list.stderr);
+    assert_eq!(list.stderr, "");
+    assert_eq!(
+        list.stdout,
+        "\
+web   apps  http://localhost:3000  tcp  tab
+docs  acme  http://localhost:4321  tcp  tab
+"
     );
 }

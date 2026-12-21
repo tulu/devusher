@@ -7,6 +7,7 @@ mod config;
 mod groups;
 mod health;
 mod http;
+mod init;
 mod ipc;
 mod layout;
 mod log;
@@ -26,7 +27,7 @@ use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder};
 use tao::window::WindowBuilder;
 
 use crate::app::App;
-use crate::cli::{Command, Mode, Options};
+use crate::cli::{Command, InitOptions, Mode, Options};
 use crate::config::{load_error_message, warning_message, Config, DEFAULT_CONFIG_PATH};
 use crate::health::{
     check_all, spawn_health_thread, Report, Status, CHECK_ONCE_TIMEOUT, POLL_INTERVAL,
@@ -66,6 +67,8 @@ fn main() -> ExitCode {
         Ok(Command::Help) => print_and_exit(&cli::help_text(), 0),
         Ok(Command::Version) => print_and_exit(&cli::version_text(), 0),
         Ok(Command::Run(options)) => options,
+        Ok(Command::InitHelp) => print_and_exit(&cli::init_help_text(), 0),
+        Ok(Command::Init(options)) => return run_init(&options),
         Err(err) => {
             eprintln!("devusher: {}", cli::error_message(&err));
             return ExitCode::from(EXIT_CONFIG);
@@ -116,6 +119,32 @@ fn load_config(options: &Options) -> Result<Config, u8> {
         eprintln!("devusher: warning: {}", warning_message(&path, warning));
     }
     Ok(config)
+}
+
+/// `devusher init`: scans the current directory and writes the config file,
+/// the only thing it writes.
+fn run_init(options: &InitOptions) -> ExitCode {
+    let path = options
+        .path
+        .clone()
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_CONFIG_PATH));
+    let shown = path.display().to_string();
+    let exists = || {
+        eprintln!("devusher: {}", init::exists_message(&shown));
+        ExitCode::from(EXIT_CONFIG)
+    };
+    if !options.force && path.symlink_metadata().is_ok() {
+        return exists();
+    }
+    let detection = init::detect(&init::Disk::new("."));
+    match init::write_config(&path, &init::config_json(&detection), options.force) {
+        Ok(()) => print_and_exit(&init::summary(&shown, &detection), 0),
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => exists(),
+        Err(err) => {
+            eprintln!("devusher: {}", init::write_error_message(&shown, &err));
+            ExitCode::from(EXIT_CONFIG)
+        }
+    }
 }
 
 /// `--check`: every service once, in parallel, then exit with 3 if any is down.
