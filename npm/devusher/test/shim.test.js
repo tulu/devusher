@@ -1,0 +1,162 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const { spawn, spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { test, before, after } = require("node:test");
+
+const { resolveBinary } = require("../bin/devusher.js");
+
+const SHIM = path.join(__dirname, "..", "bin", "devusher.js");
+
+let tmp;
+let fakeBinary;
+
+before(() => {
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), "devusher-shim-test-"));
+  fakeBinary = path.join(tmp, "devusher");
+  fs.writeFileSync(
+    fakeBinary,
+    [
+      "#!/bin/sh",
+      'printf "%s\\n" "$@"',
+      'if [ "$FAKE_MODE" = "sleep" ]; then exec sleep 30; fi',
+      'if [ "$FAKE_MODE" = "term-self" ]; then kill -TERM $$; fi',
+      'exit "${FAKE_EXIT:-0}"',
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+});
+
+after(() => {
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+function noResolve(request) {
+  const err = new Error(`Cannot find module '${request}'`);
+  err.code = "MODULE_NOT_FOUND";
+  throw err;
+}
+
+function runShim(args, env) {
+  return spawnSync(process.execPath, [SHIM, ...args], {
+    env: { ...process.env, DEVUSHER_BINARY: fakeBinary, ...env },
+    encoding: "utf8",
+  });
+}
+
+test("DEVUSHER_BINARY wins over the platform package", () => {
+  const result = resolveBinary({
+    platform: "darwin",
+    arch: "arm64",
+    env: { DEVUSHER_BINARY: fakeBinary },
+    resolve: () => assert.fail("resolve must not be called"),
+  });
+  assert.deepEqual(result, { path: fakeBinary });
+});
+
+test("DEVUSHER_BINARY pointing to a missing file is an error", () => {
+  const missing = path.join(tmp, "nope");
+  const result = resolveBinary({
+    platform: "darwin",
+    arch: "arm64",
+    env: { DEVUSHER_BINARY: missing },
+    resolve: () => assert.fail("resolve must not be called"),
+  });
+  assert.equal(
+    result.error,
+    `devusher: DEVUSHER_BINARY is ${JSON.stringify(missing)}, but there is no file there`,
+  );
+});
+
+test("DEVUSHER_BINARY must be absolute", () => {
+  const result = resolveBinary({
+    platform: "darwin",
+    arch: "arm64",
+    env: { DEVUSHER_BINARY: "target/release/devusher" },
+    resolve: noResolve,
+  });
+  assert.match(result.error, /^devusher: DEVUSHER_BINARY must be an absolute path/);
+});
+
+test("the binary of the platform package is found", () => {
+  const requests = [];
+  const result = resolveBinary({
+    platform: "darwin",
+    arch: "arm64",
+    env: {},
+    resolve: (request) => {
+      requests.push(request);
+      return `/repo/node_modules/${request}`;
+    },
+  });
+  assert.deepEqual(result, { path: "/repo/node_modules/devusher-darwin-arm64/bin/devusher" });
+  assert.deepEqual(requests, ["devusher-darwin-arm64/bin/devusher"]);
+});
+
+test("a missing platform package on a supported platform says it is not installed", () => {
+  const result = resolveBinary({ platform: "darwin", arch: "arm64", env: {}, resolve: noResolve });
+  assert.match(result.error, /^devusher: devusher-darwin-arm64 is not installed/);
+});
+
+test("a platform package without its binary is a broken install", () => {
+  const result = resolveBinary({
+    platform: "darwin",
+    arch: "arm64",
+    env: {},
+    resolve: (request) =>
+      request.endsWith("/package.json") ? `/repo/node_modules/${request}` : noResolve(request),
+  });
+  assert.match(result.error, /^devusher: broken install: devusher-darwin-arm64 /);
+  assert.match(result.error, /Reinstall devusher/);
+});
+
+test("an unsupported platform names the supported ones", () => {
+  const result = resolveBinary({ platform: "linux", arch: "x64", env: {}, resolve: noResolve });
+  assert.equal(
+    result.error,
+    "devusher: no prebuilt binary for linux-x64 (supported: darwin-arm64). See https://github.com/tulu/devusher",
+  );
+});
+
+test("the shim passes the arguments and the exit code through, silently", () => {
+  const result = runShim(["--check", "a b", ""], { FAKE_EXIT: "3" });
+  assert.equal(result.stdout, "--check\na b\n\n");
+  assert.equal(result.stderr, "");
+  assert.equal(result.status, 3);
+  assert.equal(result.signal, null);
+});
+
+test("a child killed by SIGTERM makes the shim die by SIGTERM", () => {
+  const result = runShim([], { FAKE_MODE: "term-self" });
+  assert.equal(result.status, null);
+  assert.equal(result.signal, "SIGTERM");
+});
+
+test("SIGTERM sent to the shim reaches the child", async () => {
+  const shim = spawn(process.execPath, [SHIM, "ready"], {
+    env: { ...process.env, DEVUSHER_BINARY: fakeBinary, FAKE_MODE: "sleep" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  await new Promise((resolve) => shim.stdout.once("data", resolve));
+  shim.kill("SIGTERM");
+  const [code, signal] = await new Promise((resolve) =>
+    shim.on("exit", (...args) => resolve(args)),
+  );
+  assert.equal(code, null);
+  assert.equal(signal, "SIGTERM");
+});
+
+test("a binary that cannot be run prints one line and exits with 1", () => {
+  const notExecutable = path.join(tmp, "not-executable");
+  fs.writeFileSync(notExecutable, "#!/bin/sh\n", { mode: 0o644 });
+  const result = runShim([], { DEVUSHER_BINARY: notExecutable });
+  assert.equal(result.status, 1);
+  assert.equal(
+    result.stderr,
+    `devusher: cannot run ${notExecutable}: permission denied (is it executable?)\n`,
+  );
+});

@@ -1,0 +1,38 @@
+{
+  "name": "devusher",
+  "version": "0.0.1",
+  "private": true,
+  "description": "One window for all your local dev services: vertical tabs and live status dots.",
+  "keywords": [
+    "dev",
+    "localhost",
+    "monorepo",
+    "dashboard",
+    "dev-server",
+    "status"
+  ],
+  "homepage": "https://github.com/tulu/devusher#readme",
+  "bugs": "https://github.com/tulu/devusher/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tulu/devusher.git"
+  },
+  "license": "MIT",
+  "bin": {
+    "devusher": "bin/devusher.js"
+  },
+  "files": [
+    "bin/",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/"
+  },
+  "optionalDependencies": {
+    "devusher-darwin-arm64": "0.0.1"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
