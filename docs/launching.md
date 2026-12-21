@@ -80,15 +80,14 @@ the path in the script: `"devusher": "devusher config/devusher.json"`.
 
 ### Option 2: a workspace package
 
-A small package, for example `tools/devusher/package.json`, whose `dev` script runs devusher with
-the path of the config at the repo root:
+A small package, for example `tools/devusher/package.json`, whose `dev` script runs devusher:
 
 ```json
 {
   "name": "@acme/devusher",
   "private": true,
   "scripts": {
-    "dev": "devusher ../../devusher.json"
+    "dev": "devusher"
   }
 }
 ```
@@ -111,9 +110,12 @@ With the usual `dev` task in `turbo.json`:
 }
 ```
 
-a plain `turbo dev` starts it with the apps. The task runs in the package directory, so the
-config path is relative to it (`../../devusher.json` from `tools/devusher`). `devusher init` lists
-this package under "No port found"; that is expected, do not add it to `devusher.json`.
+a plain `turbo dev` starts it with the apps. The task runs in the package directory
+(`tools/devusher`); devusher does not find a config there, so it looks in the parent directories
+up to the repository root and uses the one two levels up (`../../devusher.json`). Giving the path
+explicitly still works: `"dev": "devusher ../../devusher.json"`, relative to the package directory.
+`devusher init` lists this package under "No port found"; that is expected, do not add it to
+`devusher.json`.
 
 ### What happens
 
@@ -183,7 +185,7 @@ The `wait` matters: it keeps `pnpm dev` running after you quit devusher, so the 
 `Ctrl+C` still reaches them. A broken config ends only devusher.
 
 Or use the workspace package from [Option 2](#option-2-a-workspace-package) (`tools/devusher`,
-with `"dev": "devusher ../../devusher.json"`) and run every `dev` script:
+with `"dev": "devusher"`, which finds `../../devusher.json`) and run every `dev` script:
 
 ```json
 {

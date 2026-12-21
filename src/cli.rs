@@ -110,7 +110,8 @@ Usage:
   devusher [options] [path]
   devusher init [--force] [path]
 
-  path                 config file (default ./devusher.json)
+  path                 config file (default ./devusher.json, or the nearest
+                       one in a parent directory up to the repository root)
 
 Options:
   -c, --config <path>  config file, instead of [path] (--config=<path> also works)

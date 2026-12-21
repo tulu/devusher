@@ -130,6 +130,8 @@ fn help_exits_0_and_lists_the_options() {
     assert_eq!(run.code, 0);
     assert_eq!(run.stderr, "");
     for needle in [
+        "config file (default ./devusher.json, or the nearest\n                       \
+         one in a parent directory up to the repository root)",
         "--config <path>",
         "--config=<path>",
         "--list",
@@ -383,12 +385,242 @@ fn unreadable_explicit_config_exits_1() {
 #[test]
 fn missing_default_config_keeps_the_existing_message() {
     let dir = TempDir::new("missing-default");
+    // The test directory is inside this repository: its own `.git` makes it
+    // the root, so nothing above it is searched.
+    fs::create_dir(dir.0.join(".git")).unwrap();
     for args in [&[][..], &["--list"], &["--check", "--json"]] {
         let run = devusher(&dir.0, args);
         assert_eq!(run.code, 1, "{args:?}");
         assert_eq!(run.stdout, "", "{args:?}");
         assert_eq!(run.stderr, MISSING_DEFAULT, "{args:?}");
     }
+}
+
+// --- finding devusher.json in parent directories ---
+
+impl TempDir {
+    /// Like `new`, but in the system temporary directory, outside this
+    /// repository.
+    fn outside_repo(test: &str) -> TempDir {
+        let path = std::env::temp_dir().join(format!("devusher-cli-{}-{test}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).unwrap();
+        TempDir(path)
+    }
+
+    /// Creates the directory `path` (relative) and returns it.
+    fn dir(&self, path: &str) -> PathBuf {
+        let path = self.0.join(path);
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    /// The directory as the binary sees it from inside (symlinks resolved).
+    fn real(&self, path: &str) -> String {
+        fs::canonicalize(self.0.join(path))
+            .unwrap()
+            .display()
+            .to_string()
+    }
+}
+
+/// A config whose `https://` http check makes every mode print a warning
+/// that names the config file.
+fn warning_config(port: u16) -> String {
+    format!(
+        r#"{{"services":[{{"name":"Secure","url":"https://127.0.0.1:{port}","check":"http"}}]}}"#
+    )
+}
+
+fn https_warning(path: &str) -> String {
+    format!(
+        "devusher: warning: {path}: service #1 \"Secure\": check \"http\" does not support \
+         https:// yet; checking the port with tcp instead\n"
+    )
+}
+
+fn missing_upward(start: &str, root: &str) -> String {
+    format!(
+        "devusher: no devusher.json found in {start} or its parent directories up to {root}\n  \
+         Create one (see the README) or pass a path: devusher path/to/devusher.json\n"
+    )
+}
+
+#[test]
+fn list_and_check_find_the_config_at_the_repository_root() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let repo = TempDir::new("discover-root");
+    repo.dir(".git");
+    repo.write("devusher.json", &warning_config(port));
+    repo.dir("apps/web");
+
+    for (from, shown) in [
+        ("", "./devusher.json"),
+        ("apps", "../devusher.json"),
+        ("apps/web", "../../devusher.json"),
+    ] {
+        let dir = repo.0.join(from);
+        let run = devusher(&dir, &["--list"]);
+        assert_eq!(run.code, 0, "{from}: {}", run.stderr);
+        assert_eq!(run.stderr, https_warning(shown), "{from}");
+        assert_eq!(
+            run.stdout,
+            format!("Secure  -  https://127.0.0.1:{port}  tcp  tab\n"),
+            "{from}"
+        );
+
+        let run = devusher(&dir, &["--check"]);
+        assert_eq!(run.code, 0, "{from}: {}", run.stderr);
+        assert_eq!(run.stderr, https_warning(shown), "{from}");
+        assert_eq!(
+            run.stdout,
+            format!("up  Secure  127.0.0.1:{port}\n"),
+            "{from}"
+        );
+
+        let run = devusher(&dir, &["--check", "--json"]);
+        assert_eq!(run.code, 0, "{from}: {}", run.stderr);
+        assert_eq!(
+            json(&run.stdout),
+            json!([{ "name": "Secure", "status": "up", "target": format!("127.0.0.1:{port}") }]),
+            "{from}"
+        );
+    }
+    drop(listener);
+}
+
+#[test]
+fn a_git_file_marks_the_root_and_errors_show_the_found_path() {
+    let repo = TempDir::new("discover-git-file");
+    repo.write(".git", "gitdir: /elsewhere/acme/.git/worktrees/acme\n");
+    repo.write("devusher.json", r#"{"services":[{"name":"A","tcp":0}]}"#);
+    let tools = repo.dir("tools/devusher");
+    for args in MODES {
+        let run = devusher(&tools, args);
+        assert_eq!(run.code, 1, "{args:?}");
+        assert_eq!(run.stdout, "", "{args:?}");
+        assert_eq!(
+            run.stderr,
+            "devusher: ../../devusher.json: service #1 \"A\": \"tcp\" must be a port number \
+             between 1 and 65535 (the host is always localhost)\n",
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn a_config_above_the_repository_root_is_not_used() {
+    let dir = TempDir::new("discover-above-root");
+    dir.write("devusher.json", LIST_CONFIG);
+    dir.dir("acme/.git");
+    dir.dir("acme/apps/web");
+    let expected = missing_upward(&dir.real("acme/apps/web"), &dir.real("acme"));
+    for args in MODES {
+        let run = devusher(&dir.0.join("acme/apps/web"), args);
+        assert_eq!(run.code, 1, "{args:?}");
+        assert_eq!(run.stdout, "", "{args:?}");
+        assert_eq!(run.stderr, expected, "{args:?}");
+    }
+}
+
+#[test]
+fn a_given_path_skips_the_search() {
+    let repo = TempDir::new("discover-explicit");
+    repo.dir(".git");
+    repo.write("devusher.json", LIST_CONFIG);
+    let apps = repo.dir("apps");
+    fs::write(apps.join("grouped.json"), GROUPED_CONFIG).unwrap();
+
+    let found = devusher(&apps, &["--list"]);
+    assert_eq!(found.code, 0, "{}", found.stderr);
+    assert!(found.stdout.starts_with("Web "), "{}", found.stdout);
+
+    let given = devusher(&apps, &["--list", "grouped.json"]);
+    assert_eq!(given.code, 0, "{}", given.stderr);
+    assert!(given.stdout.starts_with("Mail "), "{}", given.stdout);
+    for args in [
+        &["-c", "grouped.json", "--list"][..],
+        &["--list", "--config", "grouped.json"],
+        &["--list", "--config=grouped.json"],
+    ] {
+        let run = devusher(&apps, args);
+        assert_eq!(run.code, 0, "{args:?}: {}", run.stderr);
+        assert_eq!(run.stdout, given.stdout, "{args:?}");
+    }
+
+    for args in [
+        &["--list", "missing.json"][..],
+        &["--list", "-c", "missing.json"],
+        &["--check", "--config", "devusher.json"],
+    ] {
+        let run = devusher(&apps, args);
+        assert_eq!(run.code, 1, "{args:?}");
+        assert_eq!(run.stdout, "", "{args:?}");
+        let file = args.last().unwrap();
+        assert!(
+            run.stderr
+                .starts_with(&format!("devusher: cannot read {file}: ")),
+            "{args:?}: {}",
+            run.stderr
+        );
+        assert_eq!(run.stderr.lines().count(), 1, "{args:?}");
+    }
+}
+
+#[test]
+fn outside_a_repository_only_the_current_directory_is_checked() {
+    let dir = TempDir::outside_repo("outside");
+    if let Some(repo) = dir.0.ancestors().find(|d| d.join(".git").exists()) {
+        eprintln!(
+            "skipped: the temporary directory is inside {}",
+            repo.display()
+        );
+        return;
+    }
+    dir.write("devusher.json", LIST_CONFIG);
+    let sub = dir.dir("apps/web");
+    for args in MODES {
+        let run = devusher(&sub, args);
+        assert_eq!(run.code, 1, "{args:?}");
+        assert_eq!(run.stdout, "", "{args:?}");
+        assert_eq!(run.stderr, MISSING_DEFAULT, "{args:?}");
+    }
+    let run = devusher(&dir.0, &["--list"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(run.stdout.starts_with("Web "), "{}", run.stdout);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_directory_or_broken_symlink_named_devusher_json_is_skipped() {
+    use std::os::unix::fs::symlink;
+
+    let repo = TempDir::new("discover-skip");
+    repo.dir(".git");
+    repo.write("devusher.json", LIST_CONFIG);
+    repo.dir("apps/devusher.json");
+    let web = repo.dir("apps/web");
+    symlink(web.join("missing.json"), web.join("devusher.json")).unwrap();
+    let run = devusher(&web, &["--list", "-v"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.stderr, "");
+    assert!(run.stdout.starts_with("Web "), "{}", run.stdout);
+
+    let linked = repo.dir("tools/devusher");
+    symlink(repo.0.join("devusher.json"), linked.join("devusher.json")).unwrap();
+    fs::write(
+        repo.0.join("devusher.json"),
+        r#"{"services":[{"name":"A","tcp":0}]}"#,
+    )
+    .unwrap();
+    let run = devusher(&linked, &["--list"]);
+    assert_eq!(run.code, 1);
+    assert!(
+        run.stderr.starts_with("devusher: ./devusher.json: "),
+        "a symlink to a regular file is used: {}",
+        run.stderr
+    );
 }
 
 #[test]

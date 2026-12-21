@@ -41,6 +41,8 @@ breaking changes).
   `${VAR-N}`) and accepts `*` in any path segment of a workspace pattern (`plugins/*/*`).
 - Guide to launch devusher next to your dev command (two terminals, Turborepo, other tools),
   `docs/launching.md`.
+- devusher looks for devusher.json in parent directories up to the repository root when no path is
+  given.
 
 ### Changed
 

@@ -11,8 +11,8 @@ devusher init [--force] [path]
 
 | Option | Meaning |
 |---|---|
-| `[path]` | Config file. Defaults to `./devusher.json`. |
-| `-c <path>`, `--config <path>`, `--config=<path>` | Same as `[path]`. Giving the config more than once is an error. |
+| `[path]` | Config file. Defaults to `./devusher.json`, or the nearest `devusher.json` in a parent directory up to the repository root (see [Configuration](configuration.md#usage)). |
+| `-c <path>`, `--config <path>`, `--config=<path>` | Same as `[path]`: that exact file is used, with no search in parent directories. Giving the config more than once is an error. |
 | `--list` | Print the configured services and exit. No network. |
 | `--check` | Check every service once (tcp, http or docker), print the results and exit. |
 | `--json` | With `--list` or `--check`: print JSON instead of text. |
