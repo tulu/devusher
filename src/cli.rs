@@ -13,6 +13,19 @@ pub enum Command {
     Help,
     Version,
     Run(Options),
+    /// `devusher init`: write a starter config.
+    Init(InitOptions),
+    /// `devusher init --help`.
+    InitHelp,
+}
+
+/// Options for `devusher init`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InitOptions {
+    /// Where to write; `None` means the default config path.
+    pub path: Option<PathBuf>,
+    /// Overwrite an existing file.
+    pub force: bool,
 }
 
 /// Options for a run that loads a config.
@@ -46,12 +59,18 @@ pub enum CliError {
     ConfigGivenTwice,
     ListAndCheck,
     JsonWithoutMode,
+    /// An unknown option after `init`.
+    InitUnknownOption(String),
+    InitPathGivenTwice,
 }
 
 impl fmt::Display for CliError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            CliError::UnknownOption(option) => write!(f, "unknown option '{option}'"),
+            CliError::UnknownOption(option) | CliError::InitUnknownOption(option) => {
+                write!(f, "unknown option '{option}'")
+            }
+            CliError::InitPathGivenTwice => write!(f, "give the path to write once"),
             CliError::MissingValue(option) => write!(f, "option '{option}' needs a value"),
             CliError::ConfigGivenTwice => {
                 write!(
@@ -69,7 +88,11 @@ impl std::error::Error for CliError {}
 
 /// The text printed (after the `devusher: ` prefix) for a usage mistake.
 pub fn error_message(err: &CliError) -> String {
-    format!("{err}. Try: devusher --help")
+    let help = match err {
+        CliError::InitUnknownOption(_) | CliError::InitPathGivenTwice => "devusher init --help",
+        _ => "devusher --help",
+    };
+    format!("{err}. Try: {help}")
 }
 
 /// The `--version` output.
@@ -85,6 +108,7 @@ One window for all your local dev services.
 
 Usage:
   devusher [options] [path]
+  devusher init [--force] [path]
 
   path                 config file (default ./devusher.json)
 
@@ -98,6 +122,7 @@ Options:
   -V, --version        print the version and exit
 
 Without --list or --check, devusher opens its window.
+devusher init writes a starter devusher.json (see devusher init --help).
 
 Exit codes:
   0  ok
@@ -112,11 +137,45 @@ Example:
     )
 }
 
+/// The `devusher init --help` output.
+pub fn init_help_text() -> String {
+    "devusher init
+Write a starter devusher.json for the monorepo in the current directory.
+
+Usage:
+  devusher init [options] [path]
+
+  path         where to write (default ./devusher.json)
+
+Options:
+      --force  overwrite the file if it already exists
+  -h, --help   print this help and exit
+
+Services come from the workspace packages (pnpm-workspace.yaml, or
+\"workspaces\" in package.json) whose scripts.dev sets an explicit port.
+Packages without one are listed so you can add them by hand. Only the
+config file is written: nothing is started and nothing goes over the network.
+
+Exit codes:
+  0  ok
+  1  the file already exists (without --force), cannot be written, or usage error
+
+Example:
+  devusher init && devusher --check
+"
+    .to_string()
+}
+
 /// Parses the arguments, without the program name.
 ///
-/// `--help` and `--version` win over everything after them.
+/// `init` is a subcommand only as the first argument; anywhere else it is a
+/// config path. `--help` and `--version` win over everything after them.
 pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Command, CliError> {
-    let mut args = args;
+    let mut args = args.peekable();
+    if args.peek().is_some_and(|arg| arg == "init") {
+        args.next();
+        return parse_init(args);
+    }
     let mut config: Option<PathBuf> = None;
     let mut list = false;
     let mut check = false;
@@ -167,6 +226,28 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Command, CliError> 
         json,
         verbose,
     }))
+}
+
+/// The arguments after `init`.
+fn parse_init(args: impl Iterator<Item = OsString>) -> Result<Command, CliError> {
+    let mut path: Option<PathBuf> = None;
+    let mut force = false;
+    for arg in args {
+        if !arg.as_encoded_bytes().starts_with(b"-") {
+            if path.is_some() {
+                return Err(CliError::InitPathGivenTwice);
+            }
+            path = Some(PathBuf::from(arg));
+            continue;
+        }
+        match arg.to_str() {
+            Some("-h" | "--help") => return Ok(Command::InitHelp),
+            Some("-V" | "--version") => return Ok(Command::Version),
+            Some("--force") => force = true,
+            _ => return Err(CliError::InitUnknownOption(lossy(&arg))),
+        }
+    }
+    Ok(Command::Init(InitOptions { path, force }))
 }
 
 fn set_config(config: &mut Option<PathBuf>, value: OsString) -> Result<(), CliError> {

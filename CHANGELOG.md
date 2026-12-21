@@ -34,6 +34,13 @@ breaking changes).
 - App icon.
 - CI on GitHub Actions.
 - A UTF-8 byte order mark at the start of the config file is accepted.
+- `devusher init` generates a `devusher.json` from the workspace packages (`pnpm-workspace.yaml`
+  or `workspaces` in package.json) whose `dev` script sets an explicit port; `--force` overwrites
+  an existing file.
+- `devusher init` reads a port written as a variable default in the dev script (`${VAR:-N}` or
+  `${VAR-N}`) and accepts `*` in any path segment of a workspace pattern (`plugins/*/*`).
+- Guide to launch devusher next to your dev command (two terminals, Turborepo, other tools),
+  `docs/launching.md`.
 
 ### Changed
 

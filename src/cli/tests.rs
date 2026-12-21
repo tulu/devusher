@@ -296,6 +296,112 @@ fn error_messages_are_one_line_and_point_to_help() {
     }
 }
 
+fn init(path: Option<&str>, force: bool) -> Result<Command, CliError> {
+    Ok(Command::Init(InitOptions {
+        path: path.map(PathBuf::from),
+        force,
+    }))
+}
+
+#[test]
+fn init_is_a_subcommand_only_as_the_first_argument() {
+    assert_eq!(args(&["init"]), init(None, false));
+    assert_eq!(
+        args(&["--list", "init"]),
+        run(Some("init"), Mode::List, false)
+    );
+    assert_eq!(args(&["./init"]), run(Some("./init"), Mode::Window, false));
+    assert_eq!(
+        args(&["-c", "init"]),
+        run(Some("init"), Mode::Window, false)
+    );
+    assert_eq!(args(&["INIT"]), run(Some("INIT"), Mode::Window, false));
+}
+
+#[test]
+fn init_takes_a_path_and_force_in_any_order() {
+    assert_eq!(args(&["init", "a.json"]), init(Some("a.json"), false));
+    assert_eq!(args(&["init", "--force"]), init(None, true));
+    assert_eq!(
+        args(&["init", "--force", "a.json"]),
+        init(Some("a.json"), true)
+    );
+    assert_eq!(
+        args(&["init", "a.json", "--force"]),
+        init(Some("a.json"), true)
+    );
+    assert_eq!(args(&["init", "--force", "--force"]), init(None, true));
+    assert_eq!(args(&["init", "init"]), init(Some("init"), false));
+}
+
+#[test]
+fn init_help_and_version() {
+    assert_eq!(args(&["init", "--help"]), Ok(Command::InitHelp));
+    assert_eq!(args(&["init", "-h"]), Ok(Command::InitHelp));
+    assert_eq!(
+        args(&["init", "--force", "-h", "--nope"]),
+        Ok(Command::InitHelp)
+    );
+    assert_eq!(args(&["init", "-V"]), Ok(Command::Version));
+    assert_eq!(args(&["--help", "init"]), Ok(Command::Help));
+}
+
+#[test]
+fn init_rejects_unknown_options_and_two_paths() {
+    for option in [
+        "--x",
+        "--list",
+        "--check",
+        "--json",
+        "-c",
+        "--config=a.json",
+        "--force=1",
+        "-f",
+        "-",
+    ] {
+        assert_eq!(
+            args(&["init", option]),
+            Err(CliError::InitUnknownOption(option.to_string())),
+            "{option}"
+        );
+    }
+    assert_eq!(
+        args(&["init", "a.json", "b.json"]),
+        Err(CliError::InitPathGivenTwice)
+    );
+}
+
+#[test]
+fn init_errors_point_to_the_init_help() {
+    assert_eq!(
+        error_message(&CliError::InitUnknownOption("--x".to_string())),
+        "unknown option '--x'. Try: devusher init --help"
+    );
+    assert_eq!(
+        error_message(&CliError::InitPathGivenTwice),
+        "give the path to write once. Try: devusher init --help"
+    );
+}
+
+#[test]
+fn init_help_lists_its_options_and_exit_codes() {
+    let help = init_help_text();
+    for needle in [
+        "devusher init [options] [path]",
+        "default ./devusher.json",
+        "--force",
+        "-h, --help",
+        "pnpm-workspace.yaml",
+        "\"workspaces\" in package.json",
+        "scripts.dev",
+        "0  ok",
+        "1  the file already exists",
+        "devusher init && devusher --check",
+    ] {
+        assert!(help.contains(needle), "init help is missing {needle:?}");
+    }
+}
+
 #[test]
 fn version_text_names_the_package_version() {
     assert_eq!(
@@ -323,6 +429,8 @@ fn help_lists_every_option_and_exit_code() {
         "2  the window could not be created",
         "3  --check: at least one service is down",
         "devusher --check --json",
+        "devusher init [--force] [path]",
+        "devusher init --help",
     ] {
         assert!(help.contains(needle), "help is missing {needle:?}");
     }

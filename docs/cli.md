@@ -4,7 +4,10 @@
 
 ```sh
 devusher [options] [path]
+devusher init [--force] [path]
 ```
+
+`devusher init` writes a starter config; see [init](#init).
 
 | Option | Meaning |
 |---|---|
@@ -88,11 +91,78 @@ devusher: ignored "reload" from tab "Web": a tab may only send nav
 Here `/health` of the API started answering 500: its dot turned red but its tab stays reachable.
 Without `--verbose` nothing of this is printed.
 
+## init
+
+```sh
+devusher init [--force] [path]
+```
+
+Writes a starter config for the monorepo in the current directory. `init` is a subcommand only
+as the first argument: a config file named `init` is still opened with `devusher ./init`.
+
+`init` reads pnpm and npm workspaces (`pnpm-workspace.yaml`, `workspaces` in package.json); it does
+not depend on Turborepo or any other tool.
+
+| Option | Meaning |
+|---|---|
+| `[path]` | Where to write. Defaults to `./devusher.json`. |
+| `--force` | Overwrite the file if it exists. Without it, an existing file is left alone and devusher prints `devusher: <path> already exists (use --force to overwrite)` and exits with 1. |
+| `-h`, `--help` | Print the help of `init` and exit. |
+| `-V`, `--version` | Print the version and exit. |
+
+What it reads, and nothing else (it starts nothing and makes no network calls):
+
+- The workspace packages: the `packages:` list of `pnpm-workspace.yaml` and the `workspaces` of
+  the root `package.json` (an array, or an object with `packages`), both when both exist. An entry
+  is a path whose segments are directory names or a whole `*`, at any position: `tools/devusher`,
+  `apps/*`, `plugins/*/*`, `apps/*/web`. A `*` skips hidden directories and `node_modules`.
+  Entries starting with `!` or containing `**` are skipped and listed, and so are entries with a
+  `*` inside a segment (`pkg-*`), `?`, `[]` or `{}`; entries that match nothing are ignored.
+- The `scripts.dev` of each package, for an **explicit** port: `--port N`, `--port=N`, `-p N`,
+  `-p=N`, a leading `PORT=N`, or `:N` after `localhost`, `127.0.0.1` or `0.0.0.0`. In the first
+  five, `N` may also be a variable whose default is written in the script: `${WEB_PORT:-3000}` or
+  `${WEB_PORT-3000}` (quoted or not) counts as port 3000. `${WEB_PORT}` without a default, an empty
+  default or one that is not a port is not a port. Framework default ports are never assumed, and
+  `.env` files are not read.
+
+Each package with a port becomes a service: `name` is the package name without its scope
+(`@acme/os` becomes `os`; the directory name when there is no package name), `group` is the
+directory that holds the package (`apps`, `tools`, ...; `acme` for `plugins/acme/docs`) and `url`
+is `http://localhost:<port>`.
+Services are ordered by group, in the order the groups first appear in the workspace list, then by
+directory name. When two services would get the same name, the group is added (`os (apps)`); when
+two have the same port, the first is kept and the other is listed as skipped. A dev script with
+several different ports is skipped too.
+
+Packages with a `dev` script but no explicit port are not written; the summary lists them so you
+add them by hand (see [Configuration](configuration.md)). When nothing is found, the file gets one
+example service, `{ "name": "Web", "url": "http://localhost:3000" }`.
+
+The file is pretty-printed JSON that `devusher --list` loads as is. Text from the repo (names,
+paths) is escaped in the summary, as in every other message.
+
+```text
+$ devusher init
+devusher: wrote ./devusher.json (3 services)
+  api         apps  http://localhost:4000  from apps/api (scripts.dev)
+  backoffice  apps  http://localhost:3001  from apps/backoffice (scripts.dev)
+  os          apps  http://localhost:3000  from apps/os (scripts.dev)
+No port found for: apps/mcp, packages/ui. Add them to devusher.json by hand
+(see docs/configuration.md).
+Skipped entries: pnpm-workspace.yaml: "!**/test/**" (exclusions are not supported).
+Next: run `devusher --check`, then `devusher`. To start it with your dev command, see docs/launching.md.
+$ devusher init
+devusher: ./devusher.json already exists (use --force to overwrite)
+```
+
+To start devusher together with your apps, see
+[Launch devusher next to your dev command](launching.md).
+
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | `0` | OK. With `--check`: no service is down (`unknown` does not count). |
-| `1` | Config or usage error (missing or invalid config, unknown option). |
+| `1` | Config or usage error (missing or invalid config, unknown option; with `init`: the file already exists or cannot be written). |
 | `2` | The window could not be created. |
 | `3` | `--check`: at least one service is down. |

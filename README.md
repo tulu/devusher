@@ -66,6 +66,10 @@ Packaging as `npm i -D devusher` is planned. Platform support: macOS on Apple Si
 on macOS 26; other macOS versions and Intel Macs have not been tried). Windows and Linux are
 planned.
 
+To start from your workspace packages, run `devusher init` in your monorepo root: it writes a
+`devusher.json` with every app whose `dev` script sets a port (see the
+[command line](docs/cli.md#init)). Or write it by hand.
+
 Create a `devusher.json` in your project root:
 
 ```json
@@ -88,17 +92,19 @@ devusher path/to/config   # or pass a path
 
 ## 🧩 Next to your dev command
 
-devusher does not start anything, so keep your usual command and open devusher beside it:
+devusher does not start anything, so it works next to any dev command. Keep your usual command
+and open devusher beside it:
 
 ```sh
 # terminal 1
-turbo dev
+pnpm dev        # or whatever starts your apps
 
 # terminal 2
 devusher
 ```
 
 Services that are not up yet show as red, and their tabs load by themselves as soon as they answer.
+To start both with one command, see [Launch devusher next to your dev command](docs/launching.md).
 
 ## 🔎 In scripts and CI
 
@@ -117,7 +123,8 @@ See the [command line](docs/cli.md) and the [JSON output](docs/json-output.md) r
 | [Checks and status dots](docs/checks.md) | tcp, http and docker, and what the dots mean |
 | [Groups](docs/groups.md) | Collapsible sidebar sections |
 | [Shortcuts](docs/shortcuts.md) | Keyboard shortcuts |
-| [Command line](docs/cli.md) | Options, `--list`, `--check`, `--verbose`, exit codes |
+| [Command line](docs/cli.md) | Options, `--list`, `--check`, `--verbose`, `init`, exit codes |
+| [Launch it next to your dev command](docs/launching.md) | Two terminals, Turborepo, concurrently or pnpm alone |
 | [JSON output](docs/json-output.md) | Stable field names for scripts |
 | [Config errors](docs/config-errors.md) | What the messages look like |
 | [Good to know](docs/good-to-know.md) | Behaviors worth knowing |
