@@ -7,6 +7,11 @@ breaking changes).
 
 ## [Unreleased]
 
+### Changed
+
+- The hint printed by `devusher init` now uses `pnpm devusher` or `npx devusher` so the suggested
+  commands work with a local install.
+
 ## [0.1.0] - 2026-12-21
 
 ### Added

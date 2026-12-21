@@ -57,6 +57,10 @@ impl Tree for Memory {
     fn is_dir(&self, path: &str) -> bool {
         path.is_empty() || self.dirs.contains(path)
     }
+
+    fn is_file(&self, path: &str) -> bool {
+        self.files.contains_key(path)
+    }
 }
 
 fn package(name: &str, dev: &str) -> String {
@@ -827,7 +831,7 @@ fn write_config_never_overwrites_without_force() {
 fn summary_lists_services_missing_ports_and_skipped_entries() {
     let detection = detect(&acme_pnpm());
     assert_eq!(
-        summary("./devusher.json", &detection),
+        summary("./devusher.json", &detection, "pnpm devusher"),
         "\
 devusher: wrote ./devusher.json (3 services)
   api         apps  http://localhost:4000  from apps/api (scripts.dev)
@@ -837,7 +841,7 @@ No port found for: apps/mcp, packages/ui. Add them to devusher.json by hand
 (see docs/configuration.md).
 Skipped entries: pnpm-workspace.yaml: \"!**/test/**\" (exclusions are not supported); \
 pnpm-workspace.yaml: \"docs/**\" (** is not supported).
-Next: run `devusher --check`, then `devusher`. To start it with your dev command, see docs/launching.md.
+Next: run `pnpm devusher --check`, then `pnpm devusher`. To start it with your dev command, see docs/launching.md.
 "
     );
 }
@@ -846,11 +850,11 @@ Next: run `devusher --check`, then `devusher`. To start it with your dev command
 fn summary_of_one_service_at_another_path() {
     let detection = services_from(&[pkg("site", None, Some("x --port 4321"))], Vec::new());
     assert_eq!(
-        summary("config/dev.json", &detection),
+        summary("config/dev.json", &detection, "npx devusher"),
         "\
 devusher: wrote config/dev.json (1 service)
   site  -  http://localhost:4321  from site (scripts.dev)
-Next: run `devusher --check config/dev.json`, then `devusher config/dev.json`. To start it with your dev command, see docs/launching.md.
+Next: run `npx devusher --check config/dev.json`, then `npx devusher config/dev.json`. To start it with your dev command, see docs/launching.md.
 "
     );
 }
@@ -858,17 +862,17 @@ Next: run `devusher --check config/dev.json`, then `devusher config/dev.json`. T
 #[test]
 fn summary_of_the_fallback_template() {
     assert_eq!(
-        summary("./devusher.json", &Detection::default()),
+        summary("./devusher.json", &Detection::default(), "npx devusher"),
         "\
 devusher: wrote ./devusher.json (a starter template with 1 example service)
 No workspace packages found (pnpm-workspace.yaml, or \"workspaces\" in package.json), so it has \
 one example service, \"Web\" on http://localhost:3000.
 Replace it with your services (see docs/configuration.md).
-Next: run `devusher --check`, then `devusher`. To start it with your dev command, see docs/launching.md.
+Next: run `npx devusher --check`, then `npx devusher`. To start it with your dev command, see docs/launching.md.
 "
     );
     let detection = services_from(&[pkg("apps/web", None, Some("next dev"))], Vec::new());
-    let text = summary("./devusher.json", &detection);
+    let text = summary("./devusher.json", &detection, "npx devusher");
     assert!(
         text.contains("No dev script with an explicit port found, so it has one example service"),
         "{text}"
@@ -919,7 +923,7 @@ fn summary_escapes_every_untrusted_text() {
             },
         ],
     };
-    let text = summary(&format!("{hostile}.json"), &detection);
+    let text = summary(&format!("{hostile}.json"), &detection, "npx devusher");
     for line in text.lines() {
         assert!(!has_control_characters(line), "{line:?}");
     }
@@ -932,6 +936,52 @@ fn summary_escapes_every_untrusted_text() {
     assert!(!text.contains(&"n".repeat(81)));
     assert!(text.contains(r"from apps/x\n\u{1b}[2J\u{202e}devusher: ok (scripts.dev)"));
     assert!(text.contains(r"No port found for: apps/x\n\u{1b}[2J\u{202e}devusher: ok2."));
+}
+
+#[test]
+fn runner_is_pnpm_with_a_pnpm_workspace_file() {
+    let tree = Memory::new(&[("pnpm-workspace.yaml", "packages:\n  - apps/*\n")]);
+    assert_eq!(runner(&tree), "pnpm devusher");
+}
+
+#[test]
+fn runner_is_pnpm_with_only_a_pnpm_lockfile() {
+    let tree = Memory::new(&[("package.json", "{}"), ("pnpm-lock.yaml", "")]);
+    assert_eq!(runner(&tree), "pnpm devusher");
+}
+
+#[test]
+fn runner_is_npx_without_pnpm_files() {
+    let tree = Memory::new(&[("package.json", "{}"), ("package-lock.json", "{}")]);
+    assert_eq!(runner(&tree), "npx devusher");
+    assert_eq!(runner(&Memory::default()), "npx devusher");
+}
+
+#[test]
+fn runner_ignores_pnpm_files_in_subdirectories() {
+    let tree = Memory::new(&[("apps/web/pnpm-lock.yaml", "")]);
+    assert_eq!(runner(&tree), "npx devusher");
+}
+
+#[test]
+fn summary_hint_uses_the_runner_and_the_custom_path() {
+    let detection = Detection::default();
+    let default = summary("./devusher.json", &detection, "pnpm devusher");
+    assert!(
+        default.ends_with(
+            "Next: run `pnpm devusher --check`, then `pnpm devusher`. To start it with your dev \
+             command, see docs/launching.md.\n"
+        ),
+        "{default}"
+    );
+    let custom = summary("config/dev.json", &detection, "npx devusher");
+    assert!(
+        custom.ends_with(
+            "Next: run `npx devusher --check config/dev.json`, then `npx devusher config/dev.json`. \
+             To start it with your dev command, see docs/launching.md.\n"
+        ),
+        "{custom}"
+    );
 }
 
 #[test]

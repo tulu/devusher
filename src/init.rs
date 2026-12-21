@@ -19,6 +19,7 @@ use crate::report::table;
 use crate::text::{has_control_characters, sanitize, sanitize_path};
 
 const PNPM_WORKSPACE: &str = "pnpm-workspace.yaml";
+const PNPM_LOCK: &str = "pnpm-lock.yaml";
 const PACKAGE_JSON: &str = "package.json";
 
 /// The service written when nothing was detected.
@@ -39,6 +40,8 @@ pub trait Tree {
     /// The names of the subdirectories of `dir`, in any order.
     fn subdirs(&self, dir: &str) -> Vec<String>;
     fn is_dir(&self, path: &str) -> bool;
+    /// Whether `path` is a regular file, whatever its size.
+    fn is_file(&self, path: &str) -> bool;
 }
 
 /// The real directory tree under `root`.
@@ -82,6 +85,10 @@ impl Tree for Disk {
 
     fn is_dir(&self, path: &str) -> bool {
         self.root.join(path).is_dir()
+    }
+
+    fn is_file(&self, path: &str) -> bool {
+        self.root.join(path).is_file()
     }
 }
 
@@ -714,8 +721,19 @@ pub fn config_json(detection: &Detection) -> String {
     text
 }
 
-/// What `devusher init` prints after writing `path` (shown as given).
-pub fn summary(path: &str, detection: &Detection) -> String {
+/// How to run a locally installed devusher from the scanned directory:
+/// `pnpm devusher` when it holds a pnpm workspace or lockfile, else `npx devusher`.
+pub fn runner(tree: &impl Tree) -> &'static str {
+    if tree.is_file(PNPM_WORKSPACE) || tree.is_file(PNPM_LOCK) {
+        "pnpm devusher"
+    } else {
+        "npx devusher"
+    }
+}
+
+/// What `devusher init` prints after writing `path` (shown as given), with
+/// the hint using `runner` (see [`runner`]).
+pub fn summary(path: &str, detection: &Detection, runner: &str) -> String {
     let shown = sanitize_path(path);
     let mut out = String::new();
     let count = detection.services.len();
@@ -767,11 +785,11 @@ pub fn summary(path: &str, detection: &Detection) -> String {
         out.push_str(&format!("Skipped entries: {}.\n", skipped.join("; ")));
     }
     let (check, open) = if path == DEFAULT_CONFIG_PATH {
-        ("devusher --check".to_string(), "devusher".to_string())
+        (format!("{runner} --check"), runner.to_string())
     } else {
         (
-            format!("devusher --check {shown}"),
-            format!("devusher {shown}"),
+            format!("{runner} --check {shown}"),
+            format!("{runner} {shown}"),
         )
     };
     out.push_str(&format!(
