@@ -7,6 +7,13 @@ breaking changes).
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-21
+
+### Changed
+
+- The npm page of `devusher` now shows the full README. It is generated from the repository
+  README, with its links and images pointing at GitHub.
+
 ## [0.1.2] - 2026-12-21
 
 ### Added
@@ -74,7 +81,8 @@ breaking changes).
 - A JSON array is no longer accepted in place of an object, for the whole config or for a service.
 - Control characters (including bidi controls) in `name` and `group` are rejected.
 
-[Unreleased]: https://github.com/tulu/devusher/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/tulu/devusher/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/tulu/devusher/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/tulu/devusher/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/tulu/devusher/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/tulu/devusher/releases/tag/v0.1.0
