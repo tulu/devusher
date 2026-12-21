@@ -7,6 +7,8 @@ breaking changes).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-21
+
 ### Added
 
 - Native window with a sidebar of services, one tab per service and a status dot (macOS).
