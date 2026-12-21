@@ -1,6 +1,6 @@
 {
   "name": "devusher-darwin-arm64",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "The devusher binary for macOS on Apple Silicon. Install devusher, not this package.",
   "homepage": "https://github.com/tulu/devusher#readme",
   "bugs": "https://github.com/tulu/devusher/issues",
