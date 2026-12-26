@@ -10,9 +10,12 @@ const { test, before, after } = require("node:test");
 const { resolveBinary } = require("../bin/devusher.js");
 
 const SHIM = path.join(__dirname, "..", "bin", "devusher.js");
+// These run a /bin/sh fake binary or rely on POSIX signals and file modes.
+const POSIX_ONLY = process.platform === "win32" && "needs /bin/sh and POSIX signals";
 
 let tmp;
 let fakeBinary;
+let fakeScript;
 
 before(() => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), "devusher-shim-test-"));
@@ -28,6 +31,15 @@ before(() => {
       "",
     ].join("\n"),
     { mode: 0o755 },
+  );
+  fakeScript = path.join(tmp, "fake-devusher.js");
+  fs.writeFileSync(
+    fakeScript,
+    [
+      'for (const arg of process.argv.slice(2)) process.stdout.write(arg + "\\n");',
+      'process.exitCode = Number(process.env.FAKE_EXIT || "0");',
+      "",
+    ].join("\n"),
   );
 });
 
@@ -145,11 +157,63 @@ test("a platform package without its binary is a broken install", () => {
   assert.match(result.error, /Reinstall devusher/);
 });
 
+test("the binary of the Windows platform package is devusher.exe", () => {
+  const requests = [];
+  const result = resolveBinary({
+    platform: "win32",
+    arch: "x64",
+    env: {},
+    resolve: (request) => {
+      requests.push(request);
+      return `/repo/node_modules/${request}`;
+    },
+  });
+  assert.deepEqual(result, { path: "/repo/node_modules/devusher-win32-x64/bin/devusher.exe" });
+  assert.deepEqual(requests, ["devusher-win32-x64/bin/devusher.exe"]);
+});
+
+test("a missing Windows platform package says it is not installed", () => {
+  const result = resolveBinary({ platform: "win32", arch: "x64", env: {}, resolve: noResolve });
+  assert.match(result.error, /^devusher: devusher-win32-x64 is not installed/);
+});
+
+test("a Windows platform package without devusher.exe is a broken install", () => {
+  const result = resolveBinary({
+    platform: "win32",
+    arch: "x64",
+    env: {},
+    resolve: (request) =>
+      request.endsWith("/package.json") ? `/repo/node_modules/${request}` : noResolve(request),
+  });
+  assert.match(
+    result.error,
+    /^devusher: broken install: devusher-win32-x64 is installed but has no bin\/devusher\.exe\. /,
+  );
+});
+
+test("DEVUSHER_BINARY also wins on Windows", () => {
+  const result = resolveBinary({
+    platform: "win32",
+    arch: "x64",
+    env: { DEVUSHER_BINARY: fakeBinary },
+    resolve: () => assert.fail("resolve must not be called"),
+  });
+  assert.deepEqual(result, { path: fakeBinary });
+});
+
+test("Windows on ARM64 says only x64 builds exist and that emulation is untested", () => {
+  const result = resolveBinary({ platform: "win32", arch: "arm64", env: {}, resolve: noResolve });
+  assert.equal(
+    result.error,
+    "devusher: no prebuilt binary for win32-arm64: only x64 builds exist for Windows. With an x64 build of Node, npm installs devusher-win32-x64 instead, which then runs under emulation; that is untested. See https://github.com/tulu/devusher",
+  );
+});
+
 test("an unsupported platform names the supported ones", () => {
   const result = resolveBinary({ platform: "linux", arch: "x64", env: {}, resolve: noResolve });
   assert.equal(
     result.error,
-    "devusher: no prebuilt binary for linux-x64 (supported: darwin-arm64, darwin-x64). See https://github.com/tulu/devusher",
+    "devusher: no prebuilt binary for linux-x64 (supported: darwin-arm64, darwin-x64, win32-x64). See https://github.com/tulu/devusher",
   );
 });
 
@@ -158,7 +222,23 @@ test("an unsupported macOS architecture is not mistaken for a supported one", ()
   assert.match(result.error, /^devusher: no prebuilt binary for darwin-ia32 /);
 });
 
-test("the shim passes the arguments and the exit code through, silently", () => {
+test("an unsupported Windows architecture names the supported ones", () => {
+  const result = resolveBinary({ platform: "win32", arch: "ia32", env: {}, resolve: noResolve });
+  assert.match(result.error, /^devusher: no prebuilt binary for win32-ia32 \(supported: .*win32-x64\)/);
+});
+
+test("the arguments and the exit code pass through on every platform", () => {
+  const result = runShim([fakeScript, "--check", "a b", ""], {
+    DEVUSHER_BINARY: process.execPath,
+    FAKE_EXIT: "3",
+  });
+  assert.equal(result.stdout, "--check\na b\n\n");
+  assert.equal(result.stderr, "");
+  assert.equal(result.status, 3);
+  assert.equal(result.signal, null);
+});
+
+test("the shim passes the arguments and the exit code through, silently", { skip: POSIX_ONLY }, () => {
   const result = runShim(["--check", "a b", ""], { FAKE_EXIT: "3" });
   assert.equal(result.stdout, "--check\na b\n\n");
   assert.equal(result.stderr, "");
@@ -166,13 +246,13 @@ test("the shim passes the arguments and the exit code through, silently", () => 
   assert.equal(result.signal, null);
 });
 
-test("a child killed by SIGTERM makes the shim die by SIGTERM", () => {
+test("a child killed by SIGTERM makes the shim die by SIGTERM", { skip: POSIX_ONLY }, () => {
   const result = runShim([], { FAKE_MODE: "term-self" });
   assert.equal(result.status, null);
   assert.equal(result.signal, "SIGTERM");
 });
 
-test("SIGTERM sent to the shim reaches the child", async () => {
+test("SIGTERM sent to the shim reaches the child", { skip: POSIX_ONLY }, async () => {
   const shim = spawn(process.execPath, [SHIM, "ready"], {
     env: { ...process.env, DEVUSHER_BINARY: fakeBinary, FAKE_MODE: "sleep" },
     stdio: ["ignore", "pipe", "pipe"],
@@ -186,7 +266,7 @@ test("SIGTERM sent to the shim reaches the child", async () => {
   assert.equal(signal, "SIGTERM");
 });
 
-test("a binary that cannot be run prints one line and exits with 1", () => {
+test("a binary that cannot be run prints one line and exits with 1", { skip: POSIX_ONLY }, () => {
   const notExecutable = path.join(tmp, "not-executable");
   fs.writeFileSync(notExecutable, "#!/bin/sh\n", { mode: 0o644 });
   const result = runShim([], { DEVUSHER_BINARY: notExecutable });

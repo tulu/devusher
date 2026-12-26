@@ -30,5 +30,6 @@ rustc-ice-*.txt
 dist/
 npm/devusher-darwin-arm64/bin/
 npm/devusher-darwin-x64/bin/
+npm/devusher-win32-x64/bin/
 npm/*/LICENSE
 npm/devusher/README.md

@@ -1,30 +1,37 @@
 #!/usr/bin/env bash
-# Builds the npm packages for one macOS target and packs them into dist/npm. It never publishes.
+# Builds the npm packages for one target and packs them into dist/npm. It never publishes.
 #
-#   scripts/build-npm.sh [aarch64-apple-darwin | x86_64-apple-darwin]
+#   scripts/build-npm.sh [aarch64-apple-darwin | x86_64-apple-darwin | x86_64-pc-windows-msvc]
 #
-# Without an argument it builds for the current machine. Runs on macOS only (codesign).
+# Without an argument it builds for the current machine. The macOS targets build on macOS only
+# (codesign), the Windows target on Windows only, in Git Bash.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 root="$PWD"
 
 usage() {
-  echo "usage: scripts/build-npm.sh [aarch64-apple-darwin | x86_64-apple-darwin]" >&2
+  echo "usage: scripts/build-npm.sh [aarch64-apple-darwin | x86_64-apple-darwin | x86_64-pc-windows-msvc]" >&2
   exit 1
 }
 
 host_arch="$(uname -m)"
-if [[ "$(uname -s)" != "Darwin" ]]; then
-  echo "build-npm: only runs on macOS (this is $(uname -s) $host_arch)" >&2
-  exit 1
-fi
+case "$(uname -s)" in
+  Darwin) host="macos" ;;
+  MINGW* | MSYS*) host="windows" ;;
+  *)
+    echo "build-npm: only runs on macOS, or on Windows in Git Bash (this is $(uname -s) $host_arch)" >&2
+    exit 1
+    ;;
+esac
 
 if [[ $# -gt 1 ]]; then
   usage
 fi
 if [[ $# -eq 1 ]]; then
   target="$1"
+elif [[ "$host" == "windows" ]]; then
+  target="x86_64-pc-windows-msvc"
 else
   case "$host_arch" in
     arm64) target="aarch64-apple-darwin" ;;
@@ -36,26 +43,40 @@ else
   esac
 fi
 
+exe=""
 case "$target" in
   aarch64-apple-darwin)
     platform_pkg="devusher-darwin-arm64"
     target_arch="arm64"
+    target_host="macos"
     ;;
   x86_64-apple-darwin)
     platform_pkg="devusher-darwin-x64"
     target_arch="x86_64"
+    target_host="macos"
+    ;;
+  x86_64-pc-windows-msvc)
+    platform_pkg="devusher-win32-x64"
+    target_arch="x86_64"
+    target_host="windows"
+    exe=".exe"
     ;;
   *)
     echo "build-npm: unsupported target \"$target\"" >&2
     usage
     ;;
 esac
+if [[ "$target_host" != "$host" ]]; then
+  echo "build-npm: $target is built on $target_host only (this is $(uname -s) $host_arch)" >&2
+  exit 1
+fi
 
 main_dir="npm/devusher"
 platform_dir="npm/$platform_pkg"
 dest="dist/npm"
 
-version="$(awk '/^\[/ { in_package = ($0 == "[package]") }
+# The sub() drops a CR: a Windows checkout can turn Cargo.toml into CRLF.
+version="$(awk '{ sub(/\r$/, "") } /^\[/ { in_package = ($0 == "[package]") }
   in_package && /^version *=/ { gsub(/^version *= *"|".*$/, ""); print; exit }' Cargo.toml)"
 if [[ -z "$version" ]]; then
   echo "build-npm: no version found in Cargo.toml" >&2
@@ -117,8 +138,8 @@ fi
 cargo build --release --locked --target "$target"
 
 mkdir -p "$platform_dir/bin"
-cp "target/$target/release/devusher" "$platform_dir/bin/devusher"
-chmod 755 "$platform_dir/bin/devusher"
+cp "target/$target/release/devusher$exe" "$platform_dir/bin/devusher$exe"
+chmod 755 "$platform_dir/bin/devusher$exe"
 cp LICENSE "$main_dir/LICENSE"
 cp LICENSE "$platform_dir/LICENSE"
 
@@ -144,8 +165,33 @@ done
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-tar -xzf "$platform_tgz" -C "$tmp" package/bin/devusher
-packed_binary="$tmp/package/bin/devusher"
+tar -xzf "$platform_tgz" -C "$tmp" "package/bin/devusher$exe"
+packed_binary="$tmp/package/bin/devusher$exe"
+
+if [[ "$host" == "windows" ]]; then
+  packed_version="$("$packed_binary" --version)"
+  packed_version="${packed_version%$'\r'}"
+  echo
+  echo "Packed binary: $packed_version, $(file_size "$packed_binary") bytes"
+  if command -v file >/dev/null 2>&1; then
+    echo "file: $(file -b "$packed_binary")"
+  fi
+  if [[ "$packed_version" != "devusher $version" ]]; then
+    echo "build-npm: --version of the packed binary printed \"$packed_version\", expected \"devusher $version\"" >&2
+    exit 1
+  fi
+
+  echo "--check of a config whose only service has no check (expect exit 0):"
+  printf '{"services":[{"name":"No check","url":"http://127.0.0.1:9","check":"none"}]}\n' \
+    >"$tmp/devusher.json"
+  code=0
+  "$packed_binary" --check "$tmp/devusher.json" || code=$?
+  if [[ "$code" -ne 0 ]]; then
+    echo "build-npm: --check of the packed binary exited with $code, expected 0" >&2
+    exit 1
+  fi
+  exit 0
+fi
 
 if [[ "$target_arch" == "$host_arch" ]]; then
   packed_version="$("$packed_binary" --version)"

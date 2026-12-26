@@ -1,4 +1,4 @@
-# Builds the macOS npm tarballs and uploads them as workflow artifacts.
+# Builds the npm tarballs (macOS and Windows) and uploads them as workflow artifacts.
 # Publishing is a manual step for now: the owner downloads the tarballs and runs `npm publish`
 # (see CONTRIBUTING.md, "Releasing"). This workflow publishes nothing and uses no secrets.
 name: Release
@@ -10,6 +10,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/release.yml
+      - .gitattributes
       - scripts/build-npm.sh
       - scripts/npm-readme.js
       - README.md
@@ -32,22 +33,33 @@ defaults:
 jobs:
   build:
     name: build (${{ matrix.target }})
-    runs-on: macos-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - target: aarch64-apple-darwin
+            os: macos-latest
             package: devusher-darwin-arm64
             arch: arm64
+            binary: devusher
           # Cross-compiled on the Apple Silicon runner.
           - target: x86_64-apple-darwin
+            os: macos-latest
             package: devusher-darwin-x64
             arch: x86_64
+            binary: devusher
+          # Run steps use the workflow default shell, bash (Git Bash on Windows).
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            package: devusher-win32-x64
+            arch: x86_64
+            binary: devusher.exe
     env:
       TARGET: ${{ matrix.target }}
       PACKAGE: ${{ matrix.package }}
       ARCH: ${{ matrix.arch }}
+      BINARY: ${{ matrix.binary }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -64,12 +76,19 @@ jobs:
         run: |
           version="$(node -p 'require("./npm/devusher/package.json").version')"
           tgz="dist/npm/$PACKAGE-$version.tgz"
-          mkdir -p "$RUNNER_TEMP/packed"
-          tar -xzf "$tgz" -C "$RUNNER_TEMP/packed" package/bin/devusher
+          # RUNNER_TEMP is D:\... on Windows; Git Bash tools want /d/..., and GNU tar reads a
+          # path with a colon as host:path, so tar only ever gets the tarball on stdin.
+          temp="$RUNNER_TEMP"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            temp="$(cygpath -u "$RUNNER_TEMP")"
+          fi
+          mkdir -p "$temp/packed"
+          (cd "$temp/packed" && tar -xzf - "package/bin/$BINARY") < "$tgz"
           {
             echo "VERSION=$version"
             echo "PLATFORM_TGZ=$tgz"
-            echo "BIN=$RUNNER_TEMP/packed/package/bin/devusher"
+            echo "TEMP_DIR=$temp"
+            echo "BIN=$temp/packed/package/bin/$BINARY"
           } >> "$GITHUB_ENV"
 
       - name: Check that this runner can run the binary
@@ -90,7 +109,11 @@ jobs:
       - name: Smoke test the packed binary
         if: steps.runnable.outputs.ok == 'true'
         run: |
-          run() { arch -"$ARCH" "$BIN" "$@"; }
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            run() { "$BIN" "$@"; }
+          else
+            run() { arch -"$ARCH" "$BIN" "$@"; }
+          fi
 
           echo "--- --version"
           out="$(run --version)"
@@ -101,8 +124,8 @@ jobs:
           fi
 
           echo "--- --list examples/devusher.json"
-          run --list examples/devusher.json | tee "$RUNNER_TEMP/list.txt"
-          grep -q "Never started" "$RUNNER_TEMP/list.txt"
+          run --list examples/devusher.json | tee "$TEMP_DIR/list.txt"
+          grep -q "Never started" "$TEMP_DIR/list.txt"
 
           echo "--- --check examples/devusher.json (no demo server is running: expect exit 3)"
           code=0
@@ -114,18 +137,27 @@ jobs:
 
           echo "--- --check of a config whose only service has no check (expect exit 0)"
           printf '{"services":[{"name":"No check","url":"http://127.0.0.1:9","check":"none"}]}\n' \
-            > "$RUNNER_TEMP/devusher.json"
-          run --check "$RUNNER_TEMP/devusher.json"
+            > "$TEMP_DIR/devusher.json"
+          run --check "$TEMP_DIR/devusher.json"
 
       - name: Checksums and sizes
         run: |
-          shasum -a 256 "$PLATFORM_TGZ" "$BIN"
+          # Git Bash has sha256sum but not necessarily shasum. The output differs slightly:
+          # sha256sum prints "hash *path" (binary-mode marker), shasum prints "hash  path".
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            sha256() { sha256sum "$@"; }
+          else
+            sha256() { shasum -a 256 "$@"; }
+          fi
+          sha256 "$PLATFORM_TGZ" "$BIN"
           ls -l "$PLATFORM_TGZ" "$BIN"
-          file "$BIN"
+          if command -v file >/dev/null; then
+            file "$BIN"
+          fi
           {
             echo "### $PACKAGE $VERSION"
             echo '```'
-            shasum -a 256 "$PLATFORM_TGZ"
+            sha256 "$PLATFORM_TGZ"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -168,6 +200,13 @@ jobs:
               if (!ok) bad = true;
             };
             const packages = fs.readdirSync("npm").filter((d) => fs.existsSync(`npm/${d}/package.json`));
+            const required = ["devusher", "devusher-darwin-arm64", "devusher-darwin-x64", "devusher-win32-x64"];
+            for (const d of required) {
+              if (!packages.includes(d)) {
+                console.log(`BAD npm/${d}/package.json: missing`);
+                bad = true;
+              }
+            }
             for (const d of packages) {
               check(`npm/${d}/package.json version`, require(`./npm/${d}/package.json`).version);
             }
