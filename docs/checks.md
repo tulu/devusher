@@ -25,6 +25,9 @@ elsewhere, launch devusher with `DOCKER_HOST=unix:///path/to/docker.sock`. A `DO
 another scheme (`tcp://`, `ssh://`) counts as unreachable. devusher never starts or stops
 containers, and never runs the `docker` command.
 
+On Windows the `docker` check always reports the service as down: Docker listens on a named pipe
+there, and devusher does not support named pipes yet.
+
 A Docker service with no `url` only gets a status dot. Add a `url` (and publish the port with
 `-p`) to get a tab as well: the tab opens the published port and the dot follows the container.
 

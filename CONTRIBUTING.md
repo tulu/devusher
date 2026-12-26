@@ -2,9 +2,11 @@
 
 ## Requirements
 
-- Stable Rust, installed with [rustup](https://rustup.rs) (`rust-toolchain.toml` selects it).
+- Stable Rust, installed with [rustup](https://rustup.rs) (`rust-toolchain.toml` selects it). On
+  Windows, rustup's default MSVC toolchain, which needs the Visual Studio C++ Build Tools.
 - Python 3 for the demo servers (standard library only).
-- macOS, for now.
+- macOS or Windows. Linux only builds the generic fallback (no menu or shortcuts) and is not
+  supported yet.
 
 ## Build and test
 
@@ -16,59 +18,87 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
+### On Windows
+
+The same commands work natively on Windows, in PowerShell, `cmd` or Git Bash: `cargo build`,
+`cargo run`, `cargo test` and `cargo clippy` need nothing else. Start the demo servers with
+`python examples/demo-servers.py` (or `py`). The tests that need a unix socket (the `docker` check
+against a fake daemon) are `#[cfg(unix)]` and do not run there, and the shim tests that need
+`/bin/sh` or POSIX signals are skipped. `.gitattributes` keeps every text file LF, so a checkout
+with `core.autocrlf=true` works too.
+
+devusher has been run on Windows 11 x64 and, built from source, on Windows 11 ARM64 in a virtual
+machine; CI runs on GitHub's `windows-latest` runner. See the
+[known limitations on Windows](README.md#known-limitations-on-windows).
+
 ## Continuous integration
 
 Every pull request (and every push to `main`) runs GitHub Actions (`.github/workflows/ci.yml`):
 
-- On macOS, required: `fmt` (`cargo fmt --check`), `clippy`
+- Required: `fmt` (`cargo fmt --check`, on Linux), and on macOS `clippy`
   (`cargo clippy --all-targets -- -D warnings`) and `test` (`cargo test`).
-- On Linux and Windows, informational: `check-linux` and `check-windows` run
-  `cargo check --all-targets` to confirm the platform-generic code compiles.
+- On Windows, informational: `clippy-windows` and `test-windows` run the same clippy and
+  `cargo test` commands on `windows-latest`.
+- On Linux, informational: `check-linux` runs `cargo check --all-targets` to confirm the
+  platform-generic code compiles.
 
-Running the three commands from "Build and test" locally before pushing avoids red PRs.
+Running the three commands from "Build and test" locally before pushing avoids red PRs. A change
+under `src/platform/` should also pass `clippy-windows` and `test-windows`.
 
-`.github/workflows/release.yml` builds the npm tarballs on macOS (see "Releasing"). It runs on
-`v*` tags, by hand (`workflow_dispatch`), and on pull requests that change it,
-`scripts/build-npm.sh`, `scripts/npm-readme.js`, `README.md` or `npm/`. It never publishes.
+`.github/workflows/release.yml` builds the npm tarballs on macOS and Windows (see "Releasing"). It
+runs on `v*` tags, by hand (`workflow_dispatch`), and on pull requests that change it,
+`.gitattributes`, `scripts/build-npm.sh`, `scripts/npm-readme.js`, `README.md` or `npm/`. It never
+publishes.
 
 ## Building the npm package locally
 
-`npm/` holds three packages: `devusher`, a small Node shim (`bin/devusher.js`, no dependencies, no
-install scripts) that finds and runs the binary, and `devusher-darwin-arm64` (Apple Silicon) and
-`devusher-darwin-x64` (Intel), which contain the binary and are optional dependencies of
-`devusher`. Publishing is manual, see "Releasing" below.
+`npm/` holds four packages: `devusher`, a small Node shim (`bin/devusher.js`, no dependencies, no
+install scripts) that finds and runs the binary, and `devusher-darwin-arm64` (macOS on Apple
+Silicon), `devusher-darwin-x64` (macOS on Intel) and `devusher-win32-x64` (Windows on x64), which
+contain the binary (`bin/devusher`, or `bin/devusher.exe` on Windows) and are optional
+dependencies of `devusher`. Publishing is manual, see "Releasing" below.
 
 ```sh
 (cd npm/devusher && npm test)                # shim and README script tests, with node --test
-scripts/build-npm.sh                         # macOS only, for this Mac's architecture; never publishes
+scripts/build-npm.sh                         # for this machine; never publishes
 scripts/build-npm.sh x86_64-apple-darwin     # or pick the target: aarch64-apple-darwin, x86_64-apple-darwin
+scripts/build-npm.sh x86_64-pc-windows-msvc  # Windows, in Git Bash
 ```
 
-For a target other than this Mac's, add it once with `rustup target add <target>`. The script
-checks that the `package.json` files of `devusher` and of the target's platform package (and the
-optional dependency) have the version of `Cargo.toml`, generates the `devusher` README (see
-below), runs `cargo build --release --locked --target <target>`, copies the binary and `LICENSE`
-into `npm/`, and writes two tarballs, ignored by git:
+The macOS targets build on macOS only (the script runs `codesign`), and `x86_64-pc-windows-msvc`
+on Windows only, in Git Bash (it needs `node` and `npm` on the `PATH`). For a target other than
+this Mac's, add it once with `rustup target add <target>`. The script checks that the
+`package.json` files of `devusher` and of the target's platform package (and the optional
+dependency) have the version of `Cargo.toml`, generates the `devusher` README (see below), runs
+`cargo build --release --locked --target <target>`, copies the binary and `LICENSE` into `npm/`,
+and writes two tarballs, ignored by git:
 
 - `dist/npm/devusher-<version>.tgz`
-- `dist/npm/devusher-darwin-arm64-<version>.tgz` or `dist/npm/devusher-darwin-x64-<version>.tgz`
+- `dist/npm/devusher-darwin-arm64-<version>.tgz`, `dist/npm/devusher-darwin-x64-<version>.tgz` or
+  `dist/npm/devusher-win32-x64-<version>.tgz`
 
-It prints their paths, sizes, the `file` and `codesign -dv` output of the packed binary, and runs
-its `--version` (through Rosetta with `arch -x86_64` for the Intel binary on Apple Silicon). The
-arm64 binary must carry the linker's ad-hoc signature; the x86_64 one is unsigned, which Intel
-Macs and Rosetta accept. To try them in a
-monorepo, install both tarballs in one command, with absolute paths:
+On macOS it prints their paths, sizes, the `file` and `codesign -dv` output of the packed binary,
+and runs its `--version` (through Rosetta with `arch -x86_64` for the Intel binary on Apple
+Silicon). The arm64 binary must carry the linker's ad-hoc signature; the x86_64 one is unsigned,
+which Intel Macs and Rosetta accept. On Windows there is no signing step: it prints the paths and
+sizes, checks that the packed `devusher.exe --version` prints the `Cargo.toml` version and that
+`--check` of a config with one unchecked service exits with 0. To try them in a monorepo, install
+both tarballs in one command, with absolute paths:
 
 ```sh
-pnpm add -D -w /abs/path/dist/npm/devusher-0.1.3.tgz /abs/path/dist/npm/devusher-darwin-arm64-0.1.3.tgz
+pnpm add -D -w /abs/path/dist/npm/devusher-0.2.0.tgz /abs/path/dist/npm/devusher-darwin-arm64-0.2.0.tgz
 # or, with npm workspaces
-npm install -D /abs/path/dist/npm/devusher-0.1.3.tgz /abs/path/dist/npm/devusher-darwin-arm64-0.1.3.tgz
+npm install -D /abs/path/dist/npm/devusher-0.2.0.tgz /abs/path/dist/npm/devusher-darwin-arm64-0.2.0.tgz
 pnpm devusher --version     # or: npx --no-install devusher --version
 ```
 
+On Windows, install `devusher-win32-x64-0.2.0.tgz` instead of the darwin one, with its absolute
+Windows path (`C:\...\dist\npm\...`).
+
 The platform tarball is needed: pnpm and npm look up the optional dependency on the registry, get
 a 404 and skip it without a warning. With only `devusher` installed, the shim prints
-`devusher: devusher-darwin-arm64 is not installed ...` and exits with 1. To run another binary
+`devusher: devusher-darwin-arm64 is not installed ...` (or `devusher-win32-x64` on Windows) and
+exits with 1. On Windows on ARM64 it says that only x64 builds exist. To run another binary
 through the shim during development, set `DEVUSHER_BINARY` to its absolute path.
 
 The README shown on npm is the root `README.md`. `npm/devusher/README.md` is generated (and ignored
@@ -88,43 +118,47 @@ broken links and images on npm.
 The Release workflow (`.github/workflows/release.yml`) builds the tarballs; publishing is still
 manual, done by the owner with `npm publish`:
 
-- [ ] `main` is green, and `CHANGELOG.md`, `Cargo.toml` and the three `package.json` files
+- [ ] `main` is green, and `CHANGELOG.md`, `Cargo.toml` and the four `package.json` files
   (including the optional dependencies) agree on the version.
-- [ ] Tag the merge commit and push the tag: `git tag v0.1.3 <merge commit>`,
-  `git push origin v0.1.3`. The push runs the Release workflow, which fails if the tag is not
+- [ ] Tag the merge commit and push the tag: `git tag v0.2.0 <merge commit>`,
+  `git push origin v0.2.0`. The push runs the Release workflow, which fails if the tag is not
   `v` followed by the `Cargo.toml` version. To build without a tag, run it by hand:
   `gh workflow run release.yml --ref main`.
-- [ ] When the run is green, download its three artifacts (`devusher-darwin-arm64`,
-  `devusher-darwin-x64`, `devusher`; kept 14 days). Each one is a directory holding one tarball:
+- [ ] When the run is green, download its four artifacts (`devusher-darwin-arm64`,
+  `devusher-darwin-x64`, `devusher-win32-x64`, `devusher`; kept 14 days). Each one is a directory
+  holding one tarball:
 
   ```sh
-  gh run list --workflow release.yml --branch v0.1.3   # the run of the tag
+  gh run list --workflow release.yml --branch v0.2.0   # the run of the tag
   gh run download <run-id> --dir dist/release
   shasum -a 256 dist/release/*/*.tgz                   # compare with the run summary
   ```
 
   The run's page on GitHub (Actions tab, "Artifacts") offers the same files as zip downloads.
 - [ ] Fallback without the workflow: on macOS, `scripts/build-npm.sh aarch64-apple-darwin` and
-  `scripts/build-npm.sh x86_64-apple-darwin` (see "Building the npm package locally") write the
-  same tarballs to `dist/npm/`; check their names, sizes and the `codesign -dv` output. Build
-  from `main` after the merge, with a clean `README.md`, at a commit that is pushed.
+  `scripts/build-npm.sh x86_64-apple-darwin`, and on Windows, in Git Bash,
+  `scripts/build-npm.sh x86_64-pc-windows-msvc` (see "Building the npm package locally") write the
+  same tarballs to `dist/npm/`; check their names, sizes and the `codesign -dv` output (macOS).
+  Build from `main` after the merge, with a clean `README.md`, at a commit that is pushed.
 - [ ] The `devusher` tarball's README is the root README with its relative links pointing at the
   commit it was built from (`$GITHUB_SHA` in the workflow). Publish only tarballs built from a
   pushed commit (the tag's merge commit on `main`), or the links and images on npm will not
   resolve. To check, `tar -xzOf <devusher tgz> package/README.md | head -40`.
 - [ ] The account is ready (`npm whoami` works), and the name of a platform package that was
-  never published is free: `npm view devusher-darwin-x64` returns 404 before its first release.
+  never published is free: `npm view devusher-win32-x64` returns 404 before its first release.
 - [ ] Publish the platform packages first, then the main one, so the optional dependencies exist
   when `devusher` is installed (use `dist/npm/` paths for a local build):
 
   ```sh
-  npm publish dist/release/devusher-darwin-arm64/devusher-darwin-arm64-0.1.3.tgz
-  npm publish dist/release/devusher-darwin-x64/devusher-darwin-x64-0.1.3.tgz
-  npm publish dist/release/devusher/devusher-0.1.3.tgz
+  npm publish dist/release/devusher-darwin-arm64/devusher-darwin-arm64-0.2.0.tgz
+  npm publish dist/release/devusher-darwin-x64/devusher-darwin-x64-0.2.0.tgz
+  npm publish dist/release/devusher-win32-x64/devusher-win32-x64-0.2.0.tgz
+  npm publish dist/release/devusher/devusher-0.2.0.tgz
   ```
 
   npm asks for the 2FA code. A published version cannot be changed or reused, only deprecated.
-- [ ] In a scratch project, `pnpm add -D devusher` and `pnpm devusher --version`.
+- [ ] In a scratch project, `pnpm add -D devusher` and `pnpm devusher --version`, on macOS and on
+  Windows.
 - [ ] A GitHub release for the tag, with the CHANGELOG section.
 - [x] In a separate PR, update the README: replace the "early development, not published yet"
   note and the "npm packaging is planned" line with the real install commands.
@@ -132,8 +166,11 @@ manual, done by the owner with `npm publish`:
 ## Code layout
 
 - `src/platform/` is the only place in production code with `#[cfg(target_os = ...)]` or
-  `#[cfg(unix)]`; `macos.rs` and `generic.rs` export the same items (the contract is documented in
-  `platform/mod.rs`), including `connect_unix` for the Docker socket.
+  `#[cfg(unix)]`; `macos.rs`, `windows.rs` and `generic.rs` (Linux for now) export the same items
+  (the contract is documented in `platform/mod.rs`), including `connect_unix` for the Docker
+  socket, which is unsupported on Windows. `shortcuts.rs`, `icon.rs` and `profile.rs` are the pure
+  parts of `windows.rs` (the Windows shortcuts, the icon sizes and the WebView2 data folder), unit
+  tested on every platform.
 - `layout.rs` is pure geometry, `app.rs` holds the window, tabs and health handling, `config.rs`,
   `groups.rs`, `health.rs`, `http.rs` and `ipc.rs` are GUI-free. `groups.rs` turns `group` into
   the sidebar's sections; only the display order (and with it `Cmd+1..9`) comes from there,
@@ -165,7 +202,9 @@ manual, done by the owner with `npm publish`:
 - IPC messages are a strict grammar (`src/ipc.rs`) and tabs may only send `nav`.
 - The toolbar URL depends on `keys.js` sending `nav`: a tab only counts as loaded, and its address
   is only read, after that script reports an http(s) page.
-- Every shortcut belongs to the native macOS menu, not to injected scripts.
+- Shortcuts are handled natively, not by injected scripts: on macOS every shortcut belongs to the
+  native menu; on Windows `windows.rs` matches key presses from WebView2 (`AcceleratorKeyPressed`)
+  and from devusher's own windows against `shortcuts.rs`, and the menu only labels them.
 - In debug builds, right-click > Inspect Element also works on the sidebar and the toolbar (cramped:
   their containers are 240 px wide and 40 px high); release builds only allow inspecting tabs.
 
@@ -216,6 +255,23 @@ Run the demo (see [examples/README.md](examples/README.md)) and check:
   the guard (`platform/macos.rs`) when upgrading wry.
 - The docked inspector relies on a private WebKit preference (the "inspector starts attached" and
   "attachment side" user defaults), which WebKit may change.
+
+## Manual test checklist (Windows)
+
+Run the demo as above (`python examples/demo-servers.py` in terminal 1) and check, on Windows 11:
+
+- [ ] the window and the taskbar show the devusher icon
+- [ ] the menu bar has File, View and Tabs; the Tabs menu lists the first nine services by name,
+  in sidebar order, with `Ctrl+1` … `Ctrl+9`
+- [ ] `Ctrl+1..9`, `Ctrl+R`, `F5`, `Alt+Left`, `Alt+Right`, `Ctrl+Shift+I` and `F12` work with the
+  focus in the sidebar, in the toolbar, in a loaded tab and in a tab whose service is down (Never
+  started)
+- [ ] the sidebar hints read `Ctrl+1` …, the reload button's tooltip reads `Reload (Ctrl+R)` and
+  the "not loaded" page says `Ctrl+R`
+- [ ] the WebView2 data folder is `%LOCALAPPDATA%\devusher\WebView2`, and nothing is written next
+  to `devusher.exe`
+
+See also the [known limitations on Windows](README.md#known-limitations-on-windows).
 
 ## Changelog
 

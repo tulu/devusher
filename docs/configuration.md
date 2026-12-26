@@ -32,7 +32,8 @@ at a time, up to the repository root: the nearest directory that contains `.git`
 a file in a git worktree), which is checked too. It never looks above the repository root, and
 outside a git repository it only checks the current directory. The first `devusher.json` that is a
 regular file wins (a symlink to one counts; a directory or a broken symlink is skipped). Messages
-show the file relative to where you ran devusher, for example `../../devusher.json`.
+show the file relative to where you ran devusher, for example `../../devusher.json`
+(`..\..\devusher.json` on Windows).
 
 Giving a path (`devusher path/to/config`, `-c` or `--config`) skips the search: that exact file
 is used.

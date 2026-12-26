@@ -4,6 +4,9 @@
     python3 examples/demo-servers.py        # terminal 1, Ctrl+C stops everything
     cargo run -- examples/devusher.json     # terminal 2
 
+On Windows, start terminal 1 with `python examples/demo-servers.py` (or `py`
+instead of `python`).
+
 Everything listens on 127.0.0.1, ports 8101 and up. Port 8106 is left unused
 on purpose (the "never started" service).
 """

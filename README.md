@@ -28,8 +28,9 @@
 </p>
 
 > [!NOTE]
-> devusher is in early development and runs on macOS (Apple Silicon and Intel) for now; Windows
-> and Linux are not supported yet.
+> devusher is in early development and runs on macOS (Apple Silicon and Intel) and on Windows 11
+> (x64) for now; Linux is not supported yet. On Windows, read the
+> [known limitations](#known-limitations-on-windows).
 
 ## 🤔 Why devusher
 
@@ -48,10 +49,10 @@ It only observes: it never starts, stops or restarts your processes, so it works
 - **Three kinds of check.** A TCP port, an HTTP health endpoint or a Docker container's state.
 - **Tabs that keep their state.** They load lazily, and scroll, forms and SPA routes survive switching.
 - **A clear empty state.** A service that does not answer shows a "not loaded" page with the URL, and the tab loads by itself when the service is back.
-- **Groups and shortcuts.** Collapsible sidebar groups, `Cmd+1..9`, reload, history and the Web Inspector.
-- **Browser basics.** Back, forward and reload buttons, a read-only address bar and a Web Inspector docked inside each tab.
+- **Groups and shortcuts.** Collapsible sidebar groups, `Cmd+1..9` on macOS (`Ctrl+1..9` on Windows), reload, history and the developer tools.
+- **Browser basics.** Back, forward and reload buttons, a read-only address bar and the developer tools: on macOS a Web Inspector docked inside each tab, on Windows the WebView2 DevTools in their own window.
 - **Scriptable.** `--list`, `--check` and `--json` with stable exit codes, for scripts and CI.
-- **Native and light.** One binary of about 1.6 MB using the system webview. No Electron, no Chrome required.
+- **Native and light.** One small binary (about 1.8 MB on macOS) using the system webview: WebKit on macOS, WebView2 on Windows. No Electron, no Chrome required.
 
 ## 🚀 Quick start
 
@@ -64,10 +65,13 @@ pnpm devusher          # opens the window
 ```
 
 No script is needed: pnpm runs `devusher` from `node_modules/.bin`. With npm, write
-`npx devusher` instead of `pnpm devusher`.
+`npx devusher` instead of `pnpm devusher`. The commands are the same on macOS and Windows; in
+Windows PowerShell, if `npm`, `npx` or `pnpm` fail with "running scripts is disabled on this
+system", see the [known limitations on Windows](#known-limitations-on-windows).
 
-Platform support: devusher runs on macOS (Apple Silicon and Intel) for now; Windows and Linux are
-not supported yet. It is developed on macOS 26; other macOS versions have not been tried.
+Platform support: devusher runs on macOS (Apple Silicon and Intel) and on Windows 11 (x64) for
+now; Linux is not supported yet. It is developed on macOS 26; other macOS versions have not been
+tried. On Windows it was tried on Windows 11 x64; Windows 10 has not been tried.
 
 `devusher init`, run in your monorepo root, writes a `devusher.json` with every app whose `dev`
 script sets a port (see the [command line](docs/cli.md#init)). Or write it by hand.
@@ -98,14 +102,41 @@ you can run it from any folder of the repo.
 ### Build from source
 
 For contributors, or to try an unreleased change. You need a stable Rust toolchain
-([rustup](https://rustup.rs)):
+([rustup](https://rustup.rs)); on Windows, rustup's default MSVC toolchain, which needs the
+Visual Studio C++ Build Tools:
 
 ```sh
 git clone https://github.com/tulu/devusher.git
 cd devusher
 cargo build --release
-# the binary is target/release/devusher
+# the binary is target/release/devusher (target\release\devusher.exe on Windows)
 ```
+
+### Known limitations on Windows
+
+- The `docker` check always reports the service as down: devusher talks to Docker through a unix
+  socket, and Docker's named pipe on Windows is not supported yet.
+- Only x64 builds exist. Windows on ARM can run the x64 build under emulation, but that is
+  untested. A native ARM64 build from source (see [Build from source](#build-from-source)) was
+  tried in a Windows 11 ARM64 virtual machine.
+- `devusher.exe` is not code-signed, so some antivirus tools may warn about it.
+- devusher needs the WebView2 runtime, which Windows 11 includes.
+- In Windows PowerShell with the default execution policy, `npm`, `npx` and `pnpm` can fail with
+  "running scripts is disabled on this system". This comes from PowerShell, not from devusher:
+  run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once, or call `npm.cmd` and `npx.cmd`
+  instead.
+
+## ⌨️ Shortcuts
+
+| Action | macOS | Windows |
+|---|---|---|
+| Go to the n-th service in the sidebar | `Cmd+1` … `Cmd+9` | `Ctrl+1` … `Ctrl+9` |
+| Reload the active tab | `Cmd+R` | `Ctrl+R` or `F5` |
+| Back / forward | `Cmd+[` / `Cmd+]` | `Alt+Left` / `Alt+Right` |
+| Developer tools of the active tab | `Cmd+Alt+I` | `Ctrl+Shift+I` or `F12` |
+
+They work wherever the keyboard focus is, also in a tab whose service is down. See
+[Shortcuts](docs/shortcuts.md).
 
 ## 🧩 Next to your dev command
 

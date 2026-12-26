@@ -7,6 +7,41 @@ breaking changes).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-26
+
+### Added
+
+- Windows on x64 is now supported, with the new npm package `devusher-win32-x64`: a native window
+  with WebView2 webviews, a menu bar (File, View, Tabs) and keyboard shortcuts with Ctrl:
+  Ctrl+1..9, Ctrl+R or F5, Alt+Left, Alt+Right, Ctrl+Shift+I or F12. The shortcuts work wherever
+  the keyboard focus is, also in a tab whose service is down. See "Known limitations on Windows" in
+  the README.
+- Window and taskbar icon on Windows.
+- On Windows, the webviews keep their data (cookies, cache, local storage) in
+  `%LOCALAPPDATA%\devusher\WebView2`.
+- The sidebar hints, the reload button's tooltip and the "not loaded" page show the shortcuts of
+  the platform (`⌘1` and `Cmd+R` on macOS, `Ctrl+1` and `Ctrl+R` on Windows).
+- On Windows on ARM64, the `devusher` npm package says that only x64 builds exist.
+- CI runs `clippy-windows` and `test-windows` on Windows (informational).
+- The Release workflow also builds `devusher-win32-x64` on Windows, and checks that all four npm
+  packages have the version of `Cargo.toml`. `scripts/build-npm.sh` builds it on Windows, in Git
+  Bash.
+
+### Changed
+
+- The README and docs describe devusher on macOS and Windows, with the shortcuts of both.
+- Text files are checked out with LF line endings on every platform (`.gitattributes`).
+- The `fmt` CI job runs on Linux; `clippy` and `test` still run on macOS.
+
+### Fixed
+
+- File paths in messages are no longer shown with doubled backslashes on Windows.
+- The `http` check shares its connect time across the addresses of a host. On Windows `localhost`
+  can resolve first to `[::1]`, which takes about 2 s to refuse a connection, and that used to
+  leave no time for `127.0.0.1`.
+- The demo servers in `examples/` no longer print a traceback when a client disconnects
+  mid-response, which happened on Windows.
+
 ## [0.1.3] - 2026-12-21
 
 ### Changed
@@ -81,7 +116,8 @@ breaking changes).
 - A JSON array is no longer accepted in place of an object, for the whole config or for a service.
 - Control characters (including bidi controls) in `name` and `group` are rejected.
 
-[Unreleased]: https://github.com/tulu/devusher/compare/v0.1.3...HEAD
+[Unreleased]: https://github.com/tulu/devusher/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/tulu/devusher/compare/v0.1.3...v0.2.0
 [0.1.3]: https://github.com/tulu/devusher/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/tulu/devusher/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/tulu/devusher/compare/v0.1.0...v0.1.1

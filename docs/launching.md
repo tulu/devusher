@@ -129,7 +129,7 @@ explicitly still works: `"dev": "devusher ../../devusher.json"`, relative to the
 | You do | Result |
 |---|---|
 | `turbo dev` (or `turbo run dev //#devusher`) | The apps start and the devusher window opens next to them. Turbo does not complain about the persistent task. |
-| Quit devusher (close its window or `Cmd+Q`) | devusher exits with code 0, so only its task ends and Turbo counts it as successful. The apps keep running. Turbo does not restart devusher: run `pnpm devusher` in another terminal to open it again. |
+| Quit devusher (close its window, or `Cmd+Q` on macOS) | devusher exits with code 0, so only its task ends and Turbo counts it as successful. The apps keep running. Turbo does not restart devusher: run `pnpm devusher` in another terminal to open it again. |
 | `Ctrl+C` in the Turbo terminal | Turbo stops every task, devusher included; devusher exits within about a second. |
 
 Turbo's TUI (`--ui=tui`) works too (tried with option 2): devusher is one more task in its list.
@@ -190,6 +190,9 @@ No extra tool is needed. Either run devusher next to the apps from the root scri
 
 The `wait` matters: it keeps `pnpm dev` running after you quit devusher, so the apps stay up and
 `Ctrl+C` still reaches them. A broken config ends only devusher.
+
+This form needs a POSIX shell. On Windows, pnpm and npm run scripts with `cmd.exe` by default,
+which has no `wait` and runs the commands around `&` one after the other; use another way there.
 
 Or use the workspace package from [Option 2](#option-2-a-workspace-package) (`tools/devusher`,
 with `"dev": "devusher"`, which finds `../../devusher.json`) and run every `dev` script:

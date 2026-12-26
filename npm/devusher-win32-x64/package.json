@@ -1,6 +1,6 @@
 {
   "name": "devusher-win32-x64",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "description": "The devusher binary for Windows on x64. Install devusher, not this package.",
   "homepage": "https://github.com/tulu/devusher#readme",
   "bugs": "https://github.com/tulu/devusher/issues",

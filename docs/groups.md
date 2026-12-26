@@ -11,5 +11,5 @@ group, even when services of different groups are mixed in the file. Services wi
 
 A collapsed header shows how many services it holds and one dot for all of them: red if any is
 down, green if every checked service is up, grey otherwise. Selecting a service in a collapsed
-group (with `Cmd+1..9`, for example) expands it. Every group starts expanded: which ones are
+group (with `Cmd+1..9` on macOS or `Ctrl+1..9` on Windows, for example) expands it. Every group starts expanded: which ones are
 collapsed is not remembered yet.
