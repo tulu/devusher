@@ -49,6 +49,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"
     server_version = "devusher-demo"
 
+    def handle(self):
+        # A client that goes away mid-response (e.g. the window closes) is not an error.
+        try:
+            super().handle()
+        except ConnectionError:
+            pass
+
     def do_GET(self):
         status, headers, body = self.server.respond(self)
         data = body.encode("utf-8")

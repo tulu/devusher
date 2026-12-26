@@ -13,6 +13,9 @@ python3 examples/demo-servers.py
 cargo run -- examples/devusher.json
 ```
 
+On Windows, start terminal 1 with `python examples/demo-servers.py` (or `py` instead of `python`);
+terminal 2 runs `cargo run -- examples/devusher.json` as above.
+
 Without an argument, devusher reads `./devusher.json` from the current directory. If that file
 does not exist it prints `no config found at ./devusher.json` and a hint to create one or pass a
 path (`devusher path/to/devusher.json`), and exits with code 1. That is why the demo command above
