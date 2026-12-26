@@ -326,10 +326,13 @@ dependencies = [
  "block",
  "muda",
  "objc",
+ "png",
  "raw-window-handle",
  "serde",
  "serde_json",
  "tao",
+ "webview2-com",
+ "windows",
  "wry",
 ]
 

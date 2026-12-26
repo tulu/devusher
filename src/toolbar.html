@@ -74,11 +74,15 @@
 <div id="bar">
   <button id="back" title="Back" aria-label="Back">&#x2039;</button>
   <button id="forward" title="Forward" aria-label="Forward">&#x203A;</button>
-  <button id="reload" title="Reload (Cmd+R)" aria-label="Reload">&#x21BB;</button>
+  <button id="reload" title="Reload" aria-label="Reload">&#x21BB;</button>
   <!-- Display only: the address of the active tab. It cannot be edited. -->
   <input id="url" type="text" readonly spellcheck="false" aria-label="Address of the active tab">
 </div>
 <script>
+  // Replaced by the host: `modifier` is the platform's text before a key.
+  var data = __TOOLBAR__;
+  document.getElementById("reload").title = "Reload (" + data.modifier + "R)";
+
   function send(message) {
     if (window.ipc && typeof window.ipc.postMessage === "function") {
       window.ipc.postMessage(message);
