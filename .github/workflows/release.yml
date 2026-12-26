@@ -142,7 +142,8 @@ jobs:
 
       - name: Checksums and sizes
         run: |
-          # Same output format; Git Bash has sha256sum but not necessarily shasum.
+          # Git Bash has sha256sum but not necessarily shasum. The output differs slightly:
+          # sha256sum prints "hash *path" (binary-mode marker), shasum prints "hash  path".
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             sha256() { sha256sum "$@"; }
           else
