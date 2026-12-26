@@ -417,11 +417,30 @@ impl TempDir {
 
     /// The directory as the binary sees it from inside (symlinks resolved).
     fn real(&self, path: &str) -> String {
-        fs::canonicalize(self.0.join(path))
-            .unwrap()
-            .display()
-            .to_string()
+        without_verbatim_prefix(
+            &fs::canonicalize(self.0.join(path))
+                .unwrap()
+                .display()
+                .to_string(),
+        )
     }
+}
+
+/// `fs::canonicalize` returns verbatim paths on Windows (`\\?\C:\...`,
+/// `\\?\UNC\server\share\...`); the current directory the binary prints never
+/// has that prefix.
+fn without_verbatim_prefix(path: &str) -> String {
+    if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else {
+        path.strip_prefix(r"\\?\").unwrap_or(path).to_string()
+    }
+}
+
+/// `path`, written with `/`, as the binary shows a relative path on this
+/// platform.
+fn native(path: &str) -> String {
+    path.replace('/', std::path::MAIN_SEPARATOR_STR)
 }
 
 /// A config whose `https://` http check makes every mode print a warning
@@ -456,10 +475,11 @@ fn list_and_check_find_the_config_at_the_repository_root() {
     repo.dir("apps/web");
 
     for (from, shown) in [
-        ("", "./devusher.json"),
-        ("apps", "../devusher.json"),
-        ("apps/web", "../../devusher.json"),
+        ("", "./devusher.json".to_string()),
+        ("apps", native("../devusher.json")),
+        ("apps/web", native("../../devusher.json")),
     ] {
+        let shown = shown.as_str();
         let dir = repo.0.join(from);
         let run = devusher(&dir, &["--list"]);
         assert_eq!(run.code, 0, "{from}: {}", run.stderr);
@@ -502,8 +522,11 @@ fn a_git_file_marks_the_root_and_errors_show_the_found_path() {
         assert_eq!(run.stdout, "", "{args:?}");
         assert_eq!(
             run.stderr,
-            "devusher: ../../devusher.json: service #1 \"A\": \"tcp\" must be a port number \
-             between 1 and 65535 (the host is always localhost)\n",
+            format!(
+                "devusher: {}: service #1 \"A\": \"tcp\" must be a port number \
+                 between 1 and 65535 (the host is always localhost)\n",
+                native("../../devusher.json")
+            ),
             "{args:?}"
         );
     }
@@ -1120,12 +1143,16 @@ fn a_utf8_bom_is_accepted() {
 /// reached the terminal raw.
 const HOSTILE_JSON: &str = r"x\n\u001b[2J\u202edevusher: ok";
 const HOSTILE: &str = "x\n\u{1b}[2J\u{202e}devusher: ok";
+/// The part of `HOSTILE` that every platform allows in a file name: Windows
+/// forbids control characters and `:`, but not bidi overrides.
+const HOSTILE_NAME: &str = "x[2J\u{202e}devusher ok\u{2066}";
 
 #[test]
 fn config_text_never_reaches_stderr_raw() {
     let dir = TempDir::new("injection");
-    let hostile_file = format!("{HOSTILE}.json");
-    for (file, contents) in [
+    let bidi_file = format!("{HOSTILE_NAME}.json");
+    let invalid = r#"{"services":[{"name":"A","tcp":0}]}"#.to_string();
+    let mut cases = vec![
         (
             "name.json",
             format!(r#"{{"services":[{{"name":"{HOSTILE_JSON}","tcp":1}}]}}"#),
@@ -1142,11 +1169,12 @@ fn config_text_never_reaches_stderr_raw() {
             "group.json",
             format!(r#"{{"services":[{{"name":"Web","tcp":1,"group":"{HOSTILE_JSON}"}}]}}"#),
         ),
-        (
-            hostile_file.as_str(),
-            r#"{"services":[{"name":"A","tcp":0}]}"#.to_string(),
-        ),
-    ] {
+        (bidi_file.as_str(), invalid.clone()),
+    ];
+    // Windows cannot create a file whose name has control characters or `:`.
+    let hostile_file = cfg!(unix).then(|| format!("{HOSTILE}.json"));
+    cases.extend(hostile_file.as_deref().map(|file| (file, invalid.clone())));
+    for (file, contents) in cases {
         dir.write(file, &contents);
         let stderr = same_error_in_every_mode(&dir.0, file);
         let line = stderr
