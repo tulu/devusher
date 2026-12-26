@@ -1,5 +1,9 @@
-# Keep LF on Windows checkouts too (core.autocrlf=true): bash cannot run CRLF scripts, and a
-# CRLF shebang in an npm bin breaks it on macOS.
+# Every text file is checked out with LF, also on Windows (core.autocrlf=true): bash cannot run
+# CRLF scripts, and a CRLF shebang in an npm bin breaks it on macOS.
+* text=auto eol=lf
 *.sh text eol=lf
 *.js text eol=lf
 .github/workflows/*.yml text eol=lf
+
+*.png binary
+*.ico binary

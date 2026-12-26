@@ -76,12 +76,19 @@ jobs:
         run: |
           version="$(node -p 'require("./npm/devusher/package.json").version')"
           tgz="dist/npm/$PACKAGE-$version.tgz"
-          mkdir -p "$RUNNER_TEMP/packed"
-          tar -xzf "$tgz" -C "$RUNNER_TEMP/packed" "package/bin/$BINARY"
+          # RUNNER_TEMP is D:\... on Windows; Git Bash tools want /d/..., and GNU tar reads a
+          # path with a colon as host:path, so tar only ever gets the tarball on stdin.
+          temp="$RUNNER_TEMP"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            temp="$(cygpath -u "$RUNNER_TEMP")"
+          fi
+          mkdir -p "$temp/packed"
+          (cd "$temp/packed" && tar -xzf - "package/bin/$BINARY") < "$tgz"
           {
             echo "VERSION=$version"
             echo "PLATFORM_TGZ=$tgz"
-            echo "BIN=$RUNNER_TEMP/packed/package/bin/$BINARY"
+            echo "TEMP_DIR=$temp"
+            echo "BIN=$temp/packed/package/bin/$BINARY"
           } >> "$GITHUB_ENV"
 
       - name: Check that this runner can run the binary
@@ -117,8 +124,8 @@ jobs:
           fi
 
           echo "--- --list examples/devusher.json"
-          run --list examples/devusher.json | tee "$RUNNER_TEMP/list.txt"
-          grep -q "Never started" "$RUNNER_TEMP/list.txt"
+          run --list examples/devusher.json | tee "$TEMP_DIR/list.txt"
+          grep -q "Never started" "$TEMP_DIR/list.txt"
 
           echo "--- --check examples/devusher.json (no demo server is running: expect exit 3)"
           code=0
@@ -130,8 +137,8 @@ jobs:
 
           echo "--- --check of a config whose only service has no check (expect exit 0)"
           printf '{"services":[{"name":"No check","url":"http://127.0.0.1:9","check":"none"}]}\n' \
-            > "$RUNNER_TEMP/devusher.json"
-          run --check "$RUNNER_TEMP/devusher.json"
+            > "$TEMP_DIR/devusher.json"
+          run --check "$TEMP_DIR/devusher.json"
 
       - name: Checksums and sizes
         run: |
