@@ -30,7 +30,8 @@
   },
   "optionalDependencies": {
     "devusher-darwin-arm64": "0.1.3",
-    "devusher-darwin-x64": "0.1.3"
+    "devusher-darwin-x64": "0.1.3",
+    "devusher-win32-x64": "0.1.3"
   },
   "engines": {
     "node": ">=18"

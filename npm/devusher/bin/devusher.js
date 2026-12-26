@@ -7,7 +7,7 @@ const path = require("path");
 const { spawn } = require("child_process");
 
 const REPO_URL = "https://github.com/tulu/devusher";
-const SUPPORTED = ["darwin-arm64", "darwin-x64"];
+const SUPPORTED = ["darwin-arm64", "darwin-x64", "win32-x64"];
 const FORWARDED_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
 
 function isFile(file) {
@@ -46,18 +46,24 @@ function resolveBinary({ platform, arch, env, resolve }) {
 
   const target = `${platform}-${arch}`;
   const pkg = `devusher-${target}`;
-  const binary = tryResolve(resolve, `${pkg}/bin/devusher`);
+  const file = platform === "win32" ? "devusher.exe" : "devusher";
+  const binary = tryResolve(resolve, `${pkg}/bin/${file}`);
   if (binary) {
     return { path: binary };
   }
   if (tryResolve(resolve, `${pkg}/package.json`)) {
     return {
-      error: `devusher: broken install: ${pkg} is installed but has no bin/devusher. Reinstall devusher (remove node_modules and install again).`,
+      error: `devusher: broken install: ${pkg} is installed but has no bin/${file}. Reinstall devusher (remove node_modules and install again).`,
     };
   }
   if (SUPPORTED.includes(target)) {
     return {
       error: `devusher: ${pkg} is not installed (an optional dependency of devusher). Reinstall devusher without skipping optional dependencies. See ${REPO_URL}`,
+    };
+  }
+  if (target === "win32-arm64") {
+    return {
+      error: `devusher: no prebuilt binary for win32-arm64: only x64 builds exist for Windows. With an x64 build of Node, npm installs devusher-win32-x64 instead, which then runs under emulation; that is untested. See ${REPO_URL}`,
     };
   }
   return {
