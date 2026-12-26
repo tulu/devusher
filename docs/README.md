@@ -9,7 +9,7 @@ The reference for devusher: the config file, the checks, the sidebar, the comman
 | [Configuration](configuration.md) | Every field of `devusher.json`, and which hosts are polled |
 | [Checks and status dots](checks.md) | The `tcp`, `http` and `docker` checks, and what the green, red and grey dots mean |
 | [Groups](groups.md) | Collapsible sidebar sections and their order |
-| [Shortcuts](shortcuts.md) | Keyboard shortcuts for tabs, reload, history and the Web Inspector |
+| [Shortcuts](shortcuts.md) | Keyboard shortcuts on macOS and Windows for tabs, reload, history and the developer tools |
 | [Config errors](config-errors.md) | How devusher reports a problem in the config, and what the messages look like |
 | [Command line](cli.md) | Options, `--list`, `--check`, `--verbose`, `init` and exit codes |
 | [Launch it next to your dev command](launching.md) | Two terminals, Turborepo, concurrently or pnpm alone |

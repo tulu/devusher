@@ -63,8 +63,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --all-targets
 
-  # Informational for now: the Windows platform layer is a preview. Meant to
-  # become required checks once they are stable.
+  # Informational until the Windows jobs have run stably for a while; they will
+  # become required checks later.
   clippy-windows:
     runs-on: windows-latest
     steps:
