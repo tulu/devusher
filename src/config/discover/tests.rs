@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::path::MAIN_SEPARATOR_STR;
 
 use super::*;
 
@@ -7,6 +8,10 @@ use Entry::{Dir, File, Other};
 /// A fake filesystem: the listed paths and what they are; nothing else
 /// exists (a broken symlink is the same as a missing path). It records every
 /// path it is asked about.
+///
+/// Paths are written with `/` and always compared as `Path`s, component by
+/// component: on Windows `discover` joins with `\`, and `/` and `\` are the
+/// same separator there.
 struct FakeFs {
     entries: Vec<(PathBuf, Entry)>,
     asked: RefCell<Vec<PathBuf>>,
@@ -38,13 +43,22 @@ impl FakeFs {
     }
 
     /// Every path asked about, in order.
-    fn asked(&self) -> Vec<String> {
-        self.asked
-            .borrow()
-            .iter()
-            .map(|path| path.display().to_string())
-            .collect()
+    fn asked(&self) -> Vec<PathBuf> {
+        self.asked.borrow().clone()
     }
+
+    fn was_asked(&self, path: &str) -> bool {
+        self.asked.borrow().contains(&PathBuf::from(path))
+    }
+}
+
+fn paths(paths: &[&str]) -> Vec<PathBuf> {
+    paths.iter().map(PathBuf::from).collect()
+}
+
+/// `path`, written with `/`, as `Path::display` shows it on this platform.
+fn native(path: &str) -> String {
+    path.replace('/', MAIN_SEPARATOR_STR)
 }
 
 fn found(path: &str) -> Discovery {
@@ -61,7 +75,7 @@ fn not_found(root: Option<&str>) -> Discovery {
 fn found_in_the_starting_directory() {
     let fs = FakeFs::new(&[("/acme/app/devusher.json", File)]);
     assert_eq!(fs.discover("/acme/app", None), found("./devusher.json"));
-    assert_eq!(fs.asked(), ["/acme/app/devusher.json"]);
+    assert_eq!(fs.asked(), paths(&["/acme/app/devusher.json"]));
 }
 
 #[test]
@@ -77,10 +91,12 @@ fn found_one_and_three_levels_up() {
 #[test]
 fn found_paths_render_relative_to_the_starting_directory() {
     let fs = FakeFs::new(&[("/acme/.git", Dir), ("/acme/devusher.json", File)]);
+    // `./devusher.json` is `DEFAULT_CONFIG_PATH` as written; the parents are
+    // joined with the native separator.
     for (start, shown) in [
-        ("/acme", "./devusher.json"),
-        ("/acme/tools", "../devusher.json"),
-        ("/acme/tools/devusher", "../../devusher.json"),
+        ("/acme", "./devusher.json".to_string()),
+        ("/acme/tools", native("../devusher.json")),
+        ("/acme/tools/devusher", native("../../devusher.json")),
     ] {
         let Discovery::Found(path) = fs.discover(start, None) else {
             panic!("{start}: not found");
@@ -104,11 +120,11 @@ fn stops_at_the_first_git_directory_or_file() {
         );
         let asked = fs.asked();
         assert!(
-            asked.iter().all(|path| path.starts_with("/acme/worktree/")),
+            asked.iter().all(|path| path.starts_with("/acme/worktree")),
             "{git:?}: looked above the root: {asked:?}"
         );
         assert!(
-            asked.contains(&"/acme/worktree/devusher.json".to_string()),
+            fs.was_asked("/acme/worktree/devusher.json"),
             "{git:?}: the root itself is checked: {asked:?}"
         );
     }
@@ -130,26 +146,30 @@ fn a_config_above_the_repository_root_is_not_found() {
         fs.discover("/work/acme/apps", None),
         not_found(Some("/work/acme"))
     );
-    assert!(!fs.asked().contains(&"/work/devusher.json".to_string()));
+    assert!(fs.was_asked("/work/acme/devusher.json"));
+    assert!(!fs.was_asked("/work/devusher.json"));
 }
 
 #[test]
 fn starting_at_the_repository_root_checks_only_it() {
     let fs = FakeFs::new(&[("/work/devusher.json", File), ("/work/acme/.git", Dir)]);
     assert_eq!(fs.discover("/work/acme", None), not_found(None));
-    assert_eq!(fs.asked(), ["/work/acme/devusher.json", "/work/acme/.git"]);
+    assert_eq!(
+        fs.asked(),
+        paths(&["/work/acme/devusher.json", "/work/acme/.git"])
+    );
 }
 
 #[test]
 fn without_git_anywhere_only_the_starting_directory_is_checked() {
     let fs = FakeFs::new(&[("/acme/devusher.json", File), ("/devusher.json", File)]);
     assert_eq!(fs.discover("/acme/apps/web", None), not_found(None));
-    let configs: Vec<String> = fs
+    let configs: Vec<PathBuf> = fs
         .asked()
         .into_iter()
         .filter(|path| path.ends_with("devusher.json"))
         .collect();
-    assert_eq!(configs, ["/acme/apps/web/devusher.json"]);
+    assert_eq!(configs, paths(&["/acme/apps/web/devusher.json"]));
 }
 
 #[test]
@@ -175,7 +195,7 @@ fn a_broken_symlink_is_skipped() {
     // `disk_entry_follows_symlinks`), so the fake leaves it out.
     let fs = FakeFs::new(&[("/acme/.git", Dir), ("/acme/devusher.json", File)]);
     assert_eq!(fs.discover("/acme/apps", None), found("../devusher.json"));
-    assert!(fs.asked().contains(&"/acme/apps/devusher.json".to_string()));
+    assert!(fs.was_asked("/acme/apps/devusher.json"));
 }
 
 #[test]
@@ -190,7 +210,8 @@ fn the_first_match_wins() {
         found("../devusher.json")
     );
     assert_eq!(fs.discover("/acme/apps", None), found("./devusher.json"));
-    assert!(!fs.asked().contains(&"/acme/devusher.json".to_string()));
+    assert!(fs.was_asked("/acme/apps/devusher.json"));
+    assert!(!fs.was_asked("/acme/devusher.json"));
 }
 
 #[test]
@@ -201,11 +222,9 @@ fn the_home_directory_is_searched_only_as_the_repository_root() {
         not_found(None)
     );
     let asked = fs.asked();
-    assert!(
-        !asked.contains(&"/home/acme/devusher.json".to_string()),
-        "{asked:?}"
-    );
-    assert!(!asked.contains(&"/.git".to_string()), "{asked:?}");
+    assert!(fs.was_asked("/home/acme/.git"), "{asked:?}");
+    assert!(!fs.was_asked("/home/acme/devusher.json"), "{asked:?}");
+    assert!(!fs.was_asked("/.git"), "{asked:?}");
 
     let fs = FakeFs::new(&[("/home/acme/.git", Dir), ("/home/acme/devusher.json", File)]);
     assert_eq!(

@@ -3,6 +3,8 @@
 //!
 //! Pure, so it is unit tested.
 
+use std::path::MAIN_SEPARATOR;
+
 /// Most characters of untrusted text that a message shows, counted after
 /// escaping. Longer text is cut and ends with `...`.
 pub const MAX_SHOWN_CHARS: usize = 80;
@@ -12,21 +14,31 @@ pub const MAX_SHOWN_CHARS: usize = 80;
 /// (bidi overrides) are escaped like Rust's `{:?}`, then the result is cut to
 /// `MAX_SHOWN_CHARS` without splitting an escape and marked with `...`.
 pub fn sanitize(text: &str) -> String {
-    escape(text, Some(MAX_SHOWN_CHARS))
+    escape(text, Some(MAX_SHOWN_CHARS), false)
 }
 
-/// Like [`sanitize`], for the config path: the same escaping, but never cut,
-/// because the whole path says which file has the problem.
+/// Like [`sanitize`], for a file path: the same escaping, but never cut,
+/// because the whole path says which file has the problem, and a backslash is
+/// escaped only where it can be part of a file name. Where it is the path
+/// separator (Windows) it cannot, so it stays as is. There a separator
+/// followed by an escape (`\u{202e}`) reads like a separator followed by a
+/// name starting with `u{`; control characters are escaped either way.
 pub fn sanitize_path(path: &str) -> String {
-    escape(path, None)
+    escape_path(path, MAIN_SEPARATOR)
 }
 
-fn escape(text: &str, limit: Option<usize>) -> String {
+/// [`sanitize_path`] for a platform whose path separator is `separator`.
+fn escape_path(path: &str, separator: char) -> String {
+    escape(path, None, separator == '\\')
+}
+
+fn escape(text: &str, limit: Option<usize>, raw_backslash: bool) -> String {
     let mut out = String::new();
     let mut chars = 0;
     for c in text.chars() {
         let escaped: String = match c {
             '\'' => "'".to_string(),
+            '\\' if raw_backslash => "\\".to_string(),
             c => c.escape_debug().collect(),
         };
         let len = escaped.chars().count();

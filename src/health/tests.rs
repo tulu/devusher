@@ -502,6 +502,60 @@ fn http_check_tries_every_resolved_address() {
 }
 
 #[test]
+fn a_single_address_gets_all_the_time_left() {
+    let ms = Duration::from_millis;
+    assert_eq!(connect_share(ms(2000), 1), Some(ms(2000)));
+    assert_eq!(connect_share(ms(1), 1), Some(ms(1)));
+}
+
+#[test]
+fn two_addresses_share_the_time_left() {
+    let ms = Duration::from_millis;
+    // `::1` then `127.0.0.1` with the default 2 s.
+    assert_eq!(connect_share(ms(2000), 2), Some(ms(1000)));
+    // The first attempt used up its share: the second gets the rest.
+    assert_eq!(connect_share(ms(1000), 1), Some(ms(1000)));
+    // The first attempt was refused at once: the second gets almost all.
+    assert_eq!(connect_share(ms(1999), 1), Some(ms(1999)));
+    assert_eq!(connect_share(ms(3000), 3), Some(ms(1000)));
+}
+
+#[test]
+fn no_time_left_means_no_attempt() {
+    assert_eq!(connect_share(Duration::ZERO, 1), None);
+    assert_eq!(connect_share(Duration::ZERO, 2), None);
+    // Less than a nanosecond each.
+    assert_eq!(connect_share(Duration::from_nanos(1), 2), None);
+    assert_eq!(connect_share(Duration::from_secs(1), 0), None);
+}
+
+#[test]
+fn connect_shares_never_exceed_the_total() {
+    let total = Duration::from_millis(2000);
+    for addresses in 1..=6 {
+        // Each attempt uses its whole share (the worst case), then half of it.
+        for used in [1, 2] {
+            let mut left = total;
+            let mut spent = Duration::ZERO;
+            for index in 0..addresses {
+                let Some(share) = connect_share(left, addresses - index) else {
+                    break;
+                };
+                assert!(share <= left, "{addresses} {used}: {share:?} > {left:?}");
+                let took = share / used;
+                spent += took;
+                left -= took;
+            }
+            assert!(spent <= total, "{addresses} {used}: {spent:?}");
+            if used == 1 {
+                // Every address got an equal share and the budget is used up.
+                assert_eq!(spent, total, "{addresses}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_hanging_check_does_not_delay_the_others() {
     let silent = TcpListener::bind("127.0.0.1:0").unwrap();
     let silent_port = silent.local_addr().unwrap().port();
@@ -704,4 +758,92 @@ fn docker_non_200_answers_are_down() {
     for status in [404, 500, 301, 204] {
         assert_eq!(docker_status(status, running), Status::Down, "{status}");
     }
+}
+
+/// Not a check: prints what `http_check_tries_every_resolved_address` relies
+/// on (how `localhost` resolves, how long connecting to each address takes,
+/// how long a refused connection takes), to compare a platform where it fails
+/// with one where it passes. Asserts nothing. Run with
+/// `cargo test --bin devusher localhost_diagnostic -- --ignored --nocapture`.
+#[test]
+#[ignore = "diagnostic: run with --ignored --nocapture"]
+fn localhost_diagnostic() {
+    fn connect(label: &str, addr: std::net::SocketAddr, timeout: Duration) {
+        let start = Instant::now();
+        let result = match TcpStream::connect_timeout(&addr, timeout) {
+            Ok(_) => "connected".to_string(),
+            Err(err) => format!(
+                "{:?} (os error {:?}): {err}",
+                err.kind(),
+                err.raw_os_error()
+            ),
+        };
+        println!(
+            "  {label} {addr} within {timeout:?}: {result} after {:?}",
+            start.elapsed()
+        );
+    }
+    fn timed<T: fmt::Debug>(label: &str, f: impl FnOnce() -> T) {
+        let start = Instant::now();
+        let result = f();
+        println!("  {label}: {result:?} after {:?}", start.elapsed());
+    }
+
+    let (port, seen) = serve("HTTP/1.1 200 OK\r\n\r\n");
+    let closed = TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .map(|addr| addr.port())
+        .unwrap_or(1);
+    println!("server on 127.0.0.1:{port} (IPv4 only); closed port {closed}");
+
+    println!("IPv6 loopback:");
+    timed("bind [::1]:0", || {
+        TcpListener::bind("[::1]:0").and_then(|listener| listener.local_addr())
+    });
+
+    println!("(\"localhost\", {port}).to_socket_addrs(), in order:");
+    let resolved: Vec<std::net::SocketAddr> = match ("localhost", port).to_socket_addrs() {
+        Ok(addrs) => addrs.collect(),
+        Err(err) => {
+            println!("  error: {err}");
+            Vec::new()
+        }
+    };
+    for addr in &resolved {
+        println!("  {addr}");
+    }
+
+    println!("connect_timeout to each resolved address:");
+    for addr in &resolved {
+        connect("resolved", *addr, Duration::from_secs(5));
+    }
+    println!("connect_timeout to both loopbacks explicitly:");
+    for host in ["127.0.0.1", "::1"] {
+        let ip: std::net::IpAddr = host.parse().unwrap();
+        connect("server port", (ip, port).into(), Duration::from_secs(5));
+        connect("closed port", (ip, closed).into(), Duration::from_secs(5));
+    }
+    println!("blocking connect (no timeout) to [::1] on the server port:");
+    timed("TcpStream::connect", || {
+        TcpStream::connect(("::1", port)).map(|_| "connected")
+    });
+
+    println!("the checks themselves:");
+    timed("check_tcp localhost, 500ms per address", || {
+        check_tcp(&Target::new("localhost", port), Duration::from_millis(500))
+    });
+    for timeout in [
+        Duration::from_secs(1),
+        DEFAULT_HTTP_TIMEOUT,
+        Duration::from_secs(3),
+    ] {
+        timed(
+            &format!("check_http localhost, {timeout:?} in total"),
+            || check_http(&Target::new("localhost", port), "/", timeout),
+        );
+    }
+    timed("check_http 127.0.0.1, 1s in total", || {
+        check_http(&Target::new("127.0.0.1", port), "/", Duration::from_secs(1))
+    });
+    println!("requests the server saw: {:?}", seen.lock().unwrap());
 }

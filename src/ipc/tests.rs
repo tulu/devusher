@@ -270,8 +270,14 @@ fn decide_ignores_garbage() {
     assert_eq!(action("rm -rf /", Source::Sidebar, Some(0), &tabs), None);
 }
 
+/// The modifier labels of macOS and Windows, as plain data: the tests never
+/// depend on the platform they run on.
+const CMD_HINT: &str = "\u{2318}";
+const CMD_TEXT: &str = "Cmd+";
+const CTRL: &str = "Ctrl+";
+
 fn sidebar(services: &[Service]) -> serde_json::Value {
-    serde_json::from_str(&sidebar_json(services)).unwrap()
+    serde_json::from_str(&sidebar_json(services, CMD_HINT)).unwrap()
 }
 
 #[test]
@@ -291,6 +297,7 @@ fn sidebar_json_has_shortcuts_only_for_rows_with_a_tab() {
                 {"name": "Mail", "hasTab": true, "checked": true, "shortcut": 2},
             ],
             "sections": [{"name": null, "services": [0, 1, 2]}],
+            "modifier": "\u{2318}",
         })
     );
 }
@@ -313,8 +320,20 @@ fn sidebar_json_numbers_shortcuts_in_sidebar_order() {
                 {"name": "Data", "services": [1, 4]},
                 {"name": null, "services": [2]},
             ],
+            "modifier": "\u{2318}",
         })
     );
+}
+
+#[test]
+fn sidebar_json_carries_the_modifier_label_as_given() {
+    let services = vec![service("API", Some("http://localhost:1"))];
+    for modifier in [CMD_HINT, CTRL] {
+        let parsed: serde_json::Value =
+            serde_json::from_str(&sidebar_json(&services, modifier)).unwrap();
+        assert_eq!(parsed["modifier"], modifier);
+        assert_eq!(parsed["services"][0]["shortcut"], 1);
+    }
 }
 
 #[test]
@@ -358,7 +377,7 @@ fn sidebar_json_never_contains_urls() {
         Some("Apps"),
         Some("http://localhost:4242/secret"),
     )];
-    let json = sidebar_json(&services);
+    let json = sidebar_json(&services, CTRL);
     assert!(!json.contains("4242"));
     assert!(!json.contains("secret"));
 }
@@ -367,7 +386,7 @@ fn sidebar_json_never_contains_urls() {
 fn sidebar_json_cannot_close_the_script_tag() {
     let hostile = "</script><script>alert(1)</script><!--";
     let services = vec![grouped(hostile, Some(hostile), None)];
-    let json = sidebar_json(&services);
+    let json = sidebar_json(&services, CMD_HINT);
     assert!(!json.contains("</"), "{json}");
     assert!(!json.contains("<!--"), "{json}");
     // Still the same data once a JS engine unescapes it (`<\/` is `</` in a JS string).
@@ -380,7 +399,11 @@ fn sidebar_json_cannot_close_the_script_tag() {
 #[test]
 fn render_replaces_the_placeholder_once() {
     let services = vec![grouped("__SIDEBAR__", Some("__SIDEBAR__"), None)];
-    let html = render_sidebar_html("<script>const s = __SIDEBAR__;</script>", &services);
+    let html = render_sidebar_html(
+        "<script>const s = __SIDEBAR__;</script>",
+        &services,
+        CMD_HINT,
+    );
     assert!(html.starts_with("<script>const s = {\"services\":[{"));
     // A name equal to the placeholder is data, not a second substitution.
     assert_eq!(html.matches("__SIDEBAR__").count(), 2);
@@ -391,6 +414,53 @@ fn the_sidebar_template_has_the_placeholder_once() {
     let template = include_str!("../sidebar.html");
     assert_eq!(template.matches(SIDEBAR_PLACEHOLDER).count(), 1);
     assert!(!template.contains("innerHTML"));
+}
+
+#[test]
+fn render_toolbar_fills_the_placeholder_once_with_the_label() {
+    let html = render_toolbar_html("<script>var d = __TOOLBAR__; // __TOOLBAR__</script>", CTRL);
+    assert_eq!(
+        html,
+        "<script>var d = {\"modifier\":\"Ctrl+\"}; // __TOOLBAR__</script>"
+    );
+}
+
+#[test]
+fn toolbar_data_cannot_close_the_script_tag() {
+    let hostile = "</script><script>alert(1)</script><!--";
+    let html = render_toolbar_html("__TOOLBAR__", hostile);
+    assert!(!html.contains("</"), "{html}");
+    assert!(!html.contains("<!--"), "{html}");
+    let parsed: serde_json::Value =
+        serde_json::from_str(&html.replace("<\\/", "</").replace("<\\!--", "<!--")).unwrap();
+    assert_eq!(parsed["modifier"], hostile);
+}
+
+#[test]
+fn the_toolbar_template_has_the_placeholder_once() {
+    let template = include_str!("../toolbar.html");
+    assert_eq!(template.matches(TOOLBAR_PLACEHOLDER).count(), 1);
+    assert!(!template.contains("innerHTML"));
+}
+
+#[test]
+fn the_placeholder_template_has_the_placeholder_once() {
+    let template = include_str!("../placeholder.html");
+    assert_eq!(template.matches(DATA_PLACEHOLDER).count(), 1);
+    assert!(!template.contains("innerHTML"));
+}
+
+#[test]
+fn no_template_names_a_platform_modifier() {
+    for template in [
+        include_str!("../sidebar.html"),
+        include_str!("../toolbar.html"),
+        include_str!("../placeholder.html"),
+    ] {
+        for text in ["Cmd", "Ctrl", "\u{2318}", "\\u2318", "&#x2318;"] {
+            assert!(!template.contains(text), "a template contains {text:?}");
+        }
+    }
 }
 
 #[test]
@@ -695,7 +765,7 @@ fn placeholder_reason_per_kind_of_check() {
 fn placeholder_html_carries_name_url_and_reason() {
     let mut s = service("Never started", Some("http://127.0.0.1:8106/"));
     s.health = Some(tcp("127.0.0.1", 8106));
-    let html = render_placeholder_html("<script>var data = __DATA__;</script>", &s);
+    let html = render_placeholder_html("<script>var data = __DATA__;</script>", &s, CTRL);
     let json = html
         .strip_prefix("<script>var data = ")
         .and_then(|rest| rest.strip_suffix(";</script>"))
@@ -707,6 +777,7 @@ fn placeholder_html_carries_name_url_and_reason() {
             "name": "Never started",
             "url": "http://127.0.0.1:8106/",
             "reason": "Nothing is listening on 127.0.0.1:8106",
+            "modifier": "Ctrl+",
         })
     );
 }
@@ -717,7 +788,7 @@ fn placeholder_html_cannot_close_the_script_tag() {
         "</script><script>alert(1)</script><!--",
         Some("http://localhost:1/</script><!--"),
     );
-    let html = render_placeholder_html("__DATA__", &s);
+    let html = render_placeholder_html("__DATA__", &s, CMD_TEXT);
     assert!(!html.contains("</"), "{html}");
     assert!(!html.contains("<!--"), "{html}");
     let parsed: serde_json::Value =
@@ -729,7 +800,7 @@ fn placeholder_html_cannot_close_the_script_tag() {
 #[test]
 fn placeholder_html_replaces_the_placeholder_once() {
     let s = service("__DATA__", Some("http://localhost:1/__DATA__"));
-    let html = render_placeholder_html("a __DATA__ b", &s);
+    let html = render_placeholder_html("a __DATA__ b", &s, CMD_TEXT);
     assert!(html.starts_with("a {"));
     assert_eq!(html.matches("__DATA__").count(), 2);
 }

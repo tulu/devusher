@@ -38,7 +38,7 @@ pub const MAX_MESSAGE_BYTES: usize = 64;
 /// Placeholder in `sidebar.html` that is replaced by the sidebar data.
 pub const SIDEBAR_PLACEHOLDER: &str = "__SIDEBAR__";
 
-/// Number of `tab:<k>` shortcuts (Cmd+1..9).
+/// Number of `tab:<k>` shortcuts (Cmd+1..9 on macOS, Ctrl+1..9 on Windows).
 const SHORTCUTS: usize = 9;
 
 /// Which webview sent a message.
@@ -257,11 +257,13 @@ struct SidebarData<'a> {
     services: Vec<SidebarEntry<'a>>,
     /// The display order. A single unnamed section means no headers.
     sections: Vec<Section>,
+    /// What precedes the digit of a shortcut hint (`platform::MODIFIER_HINT`).
+    modifier: &'a str,
 }
 
-/// The data of the sidebar: services in config order and the sections that
-/// lay them out. It never contains URLs.
-pub fn sidebar_json(services: &[Service]) -> String {
+/// The data of the sidebar: services in config order, the sections that lay
+/// them out and the shortcut `modifier` label. It never contains URLs.
+pub fn sidebar_json(services: &[Service], modifier: &str) -> String {
     let mut shortcuts = vec![None; services.len()];
     for (k, &index) in tab_services(services).iter().take(SHORTCUTS).enumerate() {
         shortcuts[index] = Some(k + 1);
@@ -279,6 +281,7 @@ pub fn sidebar_json(services: &[Service]) -> String {
     script_safe_json(&SidebarData {
         services: entries,
         sections: sections(services),
+        modifier,
     })
 }
 
@@ -290,8 +293,23 @@ fn script_safe_json(value: &impl Serialize) -> String {
 }
 
 /// Fills the `__SIDEBAR__` placeholder of the sidebar template.
-pub fn render_sidebar_html(template: &str, services: &[Service]) -> String {
-    template.replacen(SIDEBAR_PLACEHOLDER, &sidebar_json(services), 1)
+pub fn render_sidebar_html(template: &str, services: &[Service], modifier: &str) -> String {
+    template.replacen(SIDEBAR_PLACEHOLDER, &sidebar_json(services, modifier), 1)
+}
+
+/// Placeholder in `toolbar.html` that is replaced by the toolbar data.
+pub const TOOLBAR_PLACEHOLDER: &str = "__TOOLBAR__";
+
+#[derive(Serialize)]
+struct ToolbarData<'a> {
+    /// What precedes a key in the tooltips (`platform::MODIFIER_TEXT`).
+    modifier: &'a str,
+}
+
+/// Fills the `__TOOLBAR__` placeholder of the toolbar template.
+pub fn render_toolbar_html(template: &str, modifier: &str) -> String {
+    let data = script_safe_json(&ToolbarData { modifier });
+    template.replacen(TOOLBAR_PLACEHOLDER, &data, 1)
 }
 
 /// Placeholder in `placeholder.html` that is replaced by the page data.
@@ -302,6 +320,8 @@ struct PlaceholderData<'a> {
     name: &'a str,
     url: &'a str,
     reason: &'a str,
+    /// What precedes the reload key in the hint (`platform::MODIFIER_TEXT`).
+    modifier: &'a str,
 }
 
 /// Why a tab has nothing to show, for the placeholder page.
@@ -318,11 +338,12 @@ pub fn placeholder_reason(health: Option<&Check>) -> String {
 
 /// Fills the `__DATA__` placeholder of the empty-state page shown in a tab
 /// whose service is down.
-pub fn render_placeholder_html(template: &str, service: &Service) -> String {
+pub fn render_placeholder_html(template: &str, service: &Service, modifier: &str) -> String {
     let data = PlaceholderData {
         name: &service.name,
         url: service.url.as_deref().unwrap_or_default(),
         reason: &placeholder_reason(service.health.as_ref()),
+        modifier,
     };
     template.replacen(DATA_PLACEHOLDER, &script_safe_json(&data), 1)
 }

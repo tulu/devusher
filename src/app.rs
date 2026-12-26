@@ -11,12 +11,12 @@ use crate::config::Service;
 use crate::health::{Check, Report, Status};
 use crate::ipc::{
     decide, decode_url_payload, is_http_url, render_placeholder_html, render_sidebar_html,
-    set_active_script, set_status_script, set_url_script, tab_services, Action, Ignored, Source,
-    MAX_MESSAGE_BYTES,
+    render_toolbar_html, set_active_script, set_status_script, set_url_script, tab_services,
+    Action, Ignored, Source, MAX_MESSAGE_BYTES,
 };
 use crate::layout::{layout, Layout};
 use crate::log::{health_transition, ignored_message, reach_transition, sender, Logger};
-use crate::platform::{open_inspector, Pane};
+use crate::platform::{open_inspector, Pane, MODIFIER_HINT, MODIFIER_TEXT};
 use crate::UserEvent;
 
 /// Shortest gap between two `location.href` probes on the same tab, so a page
@@ -82,7 +82,7 @@ impl App {
         let layout = window_layout(&window);
         let ipc_proxy = proxy.clone();
         let from = sender(Source::Sidebar, &services);
-        let sidebar_html = render_sidebar_html(SIDEBAR_HTML, &services);
+        let sidebar_html = render_sidebar_html(SIDEBAR_HTML, &services, MODIFIER_HINT);
         let sidebar = Pane::build(&window, layout.sidebar, true, |builder| {
             builder
                 .with_html(sidebar_html)
@@ -98,7 +98,7 @@ impl App {
         let from = sender(Source::Toolbar, &services);
         let toolbar = Pane::build(&window, layout.toolbar, true, |builder| {
             builder
-                .with_html(TOOLBAR_HTML)
+                .with_html(render_toolbar_html(TOOLBAR_HTML, MODIFIER_TEXT))
                 .with_devtools(cfg!(debug_assertions))
                 .with_initialization_script(KEYS_JS)
                 .with_ipc_handler(move |request| {
@@ -182,7 +182,7 @@ impl App {
 
     /// The empty-state page for the tab of service `index`.
     fn placeholder_html(&self, index: usize) -> String {
-        render_placeholder_html(PLACEHOLDER_HTML, &self.services[index])
+        render_placeholder_html(PLACEHOLDER_HTML, &self.services[index], MODIFIER_TEXT)
     }
 
     /// Asks the active tab for its address if it is loaded; the answer
@@ -255,7 +255,7 @@ impl App {
             };
             let service = &self.services[index];
             if should_show_placeholder_on_status_change(previous, new) {
-                let html = render_placeholder_html(PLACEHOLDER_HTML, service);
+                let html = render_placeholder_html(PLACEHOLDER_HTML, service, MODIFIER_TEXT);
                 let _ = tab.pane.webview().load_html(&html);
                 tab.loaded = false;
                 tab.url.clear();

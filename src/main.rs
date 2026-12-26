@@ -212,7 +212,9 @@ fn run_window(config: Config, log: Logger) -> ExitCode {
 
 /// Creates the window and webviews, then runs the event loop forever.
 fn run(config: Config, log: Logger) -> Result<Infallible, String> {
-    let event_loop: EventLoop<UserEvent> = EventLoopBuilder::with_user_event().build();
+    let mut event_loop_builder = EventLoopBuilder::with_user_event();
+    platform::configure_event_loop(&mut event_loop_builder);
+    let event_loop: EventLoop<UserEvent> = event_loop_builder.build();
     let proxy = event_loop.create_proxy();
 
     let builder = WindowBuilder::new()
@@ -224,7 +226,7 @@ fn run(config: Config, log: Logger) -> Result<Infallible, String> {
 
     // Installed after the window exists. Without a menu bar, copy/paste and
     // Cmd+Q do nothing in WKWebView.
-    if let Err(err) = platform::install_menu(&tab_names(&config.services), proxy.clone()) {
+    if let Err(err) = platform::install_menu(&window, &tab_names(&config.services), proxy.clone()) {
         eprintln!("devusher: cannot install the menu bar: {err}");
     }
 

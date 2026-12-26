@@ -163,7 +163,7 @@
     if (service.hasTab && service.shortcut !== null) {
       var hint = document.createElement("span");
       hint.className = "hint";
-      hint.textContent = "\u2318" + service.shortcut;
+      hint.textContent = data.modifier + service.shortcut;
       row.appendChild(hint);
     }
 

@@ -7,7 +7,7 @@
 //! and the unix socket from `platform`.
 
 use std::fmt;
-use std::net::{Ipv6Addr, TcpStream, ToSocketAddrs};
+use std::net::{Ipv6Addr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
@@ -322,7 +322,8 @@ pub fn http_outcome(status: Option<u16>) -> Outcome {
 /// Sends `GET path` to the first address of `target` that accepts a
 /// connection and maps the answer with [`http_outcome`]. Only the status line
 /// is read and redirects are not followed. Everything (connect, request,
-/// status line) has to fit in `timeout`.
+/// status line) has to fit in `timeout`; each address may spend its share of
+/// the time left on connecting (see [`connect_share`]).
 pub fn check_http(target: &Target, path: &str, timeout: Duration) -> Outcome {
     http_outcome(http_status(target, path, timeout))
 }
@@ -330,10 +331,14 @@ pub fn check_http(target: &Target, path: &str, timeout: Duration) -> Outcome {
 /// The status code of `GET path`, or `None` without a valid status line.
 fn http_status(target: &Target, path: &str, timeout: Duration) -> Option<u16> {
     let deadline = Instant::now() + timeout;
-    let addrs = (target.host.as_str(), target.port).to_socket_addrs().ok()?;
-    let mut stream = addrs.into_iter().find_map(|addr| {
-        let left = deadline.checked_duration_since(Instant::now())?;
-        TcpStream::connect_timeout(&addr, left).ok()
+    let addrs: Vec<SocketAddr> = (target.host.as_str(), target.port)
+        .to_socket_addrs()
+        .ok()?
+        .collect();
+    let mut stream = addrs.iter().enumerate().find_map(|(index, addr)| {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let share = connect_share(left, addrs.len() - index)?;
+        TcpStream::connect_timeout(addr, share).ok()
     })?;
     let left = deadline
         .checked_duration_since(Instant::now())
@@ -344,6 +349,17 @@ fn http_status(target: &Target, path: &str, timeout: Duration) -> Option<u16> {
     http::get(&mut stream, &host, path, http::Until::StatusLine, deadline)
         .ok()
         .map(|response| response.status)
+}
+
+/// How long the next connect attempt of an HTTP check may take: an equal
+/// share of the time `left` before the deadline among the `addresses` still
+/// to try, this one included. A first address that fails slowly (Windows
+/// takes about 2 s to refuse a loopback connection) then still leaves time
+/// for the others, and the attempts together never take more than `left`.
+/// `None` when no time is left.
+fn connect_share(left: Duration, addresses: usize) -> Option<Duration> {
+    left.checked_div(u32::try_from(addresses).unwrap_or(u32::MAX))
+        .filter(|share| !share.is_zero())
 }
 
 /// The Docker socket to use: `DOCKER_HOST` when it is a `unix://` address,

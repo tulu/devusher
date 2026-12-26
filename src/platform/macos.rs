@@ -13,7 +13,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use objc::runtime::{Object, Sel};
-use tao::event_loop::EventLoopProxy;
+use tao::event_loop::{EventLoopBuilder, EventLoopProxy};
 use tao::window::{Window, WindowBuilder};
 use wry::{WebView, WebViewBuilder};
 
@@ -21,6 +21,11 @@ use super::Stream;
 use crate::ipc::Source;
 use crate::layout::{cocoa_frame, Bounds, Frame};
 use crate::UserEvent;
+
+/// `⌘1` in the sidebar, as the menu shows it.
+pub const MODIFIER_HINT: &str = "\u{2318}";
+/// `Cmd+R` in sentences and tooltips.
+pub const MODIFIER_TEXT: &str = "Cmd+";
 
 /// A child webview and the `NSView` container it lives in.
 ///
@@ -75,6 +80,9 @@ impl Pane {
         self.host.set_visible(visible);
     }
 }
+
+/// The menu owns every shortcut (see `install_menu`).
+pub fn configure_event_loop(_builder: &mut EventLoopBuilder<UserEvent>) {}
 
 /// Native window tabbing makes AppKit add "Show Tab Bar" / "Show All Tabs" to
 /// the View menu, and that tab bar covers the toolbar.
@@ -436,7 +444,11 @@ fn prefer_docked_inspector() {
 /// focus or a tab has nothing loaded (where no injected script would run), and
 /// the page never sees the key. The ids of the custom items are IPC messages
 /// (`tab:<k>`, `reload`, ...) that go through `ipc::decide` as `Source::Menu`.
-pub fn install_menu(tab_names: &[&str], proxy: EventLoopProxy<UserEvent>) -> Result<(), String> {
+pub fn install_menu(
+    _window: &Window,
+    tab_names: &[&str],
+    proxy: EventLoopProxy<UserEvent>,
+) -> Result<(), String> {
     let built = build_menu(tab_names);
     muda::MenuEvent::set_event_handler(Some(move |event: muda::MenuEvent| {
         let _ = proxy.send_event(UserEvent::Ipc(Source::Menu, event.id.0));
