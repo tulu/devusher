@@ -40,24 +40,29 @@ jobs:
         include:
           - target: aarch64-apple-darwin
             os: macos-latest
-            package: devusher-darwin-arm64
+            package: "@devusher/darwin-arm64"
+            # npm pack names the tarball of @devusher/darwin-arm64 devusher-darwin-arm64-<version>.tgz.
+            tarball: devusher-darwin-arm64
             arch: arm64
             binary: devusher
           # Cross-compiled on the Apple Silicon runner.
           - target: x86_64-apple-darwin
             os: macos-latest
-            package: devusher-darwin-x64
+            package: "@devusher/darwin-x64"
+            tarball: devusher-darwin-x64
             arch: x86_64
             binary: devusher
           # Run steps use the workflow default shell, bash (Git Bash on Windows).
           - target: x86_64-pc-windows-msvc
             os: windows-latest
-            package: devusher-win32-x64
+            package: "@devusher/win32-x64"
+            tarball: devusher-win32-x64
             arch: x86_64
             binary: devusher.exe
     env:
       TARGET: ${{ matrix.target }}
       PACKAGE: ${{ matrix.package }}
+      TARBALL: ${{ matrix.tarball }}
       ARCH: ${{ matrix.arch }}
       BINARY: ${{ matrix.binary }}
     steps:
@@ -75,7 +80,7 @@ jobs:
       - name: Extract the packed binary
         run: |
           version="$(node -p 'require("./npm/devusher/package.json").version')"
-          tgz="dist/npm/$PACKAGE-$version.tgz"
+          tgz="dist/npm/$TARBALL-$version.tgz"
           # RUNNER_TEMP is D:\... on Windows; Git Bash tools want /d/..., and GNU tar reads a
           # path with a colon as host:path, so tar only ever gets the tarball on stdin.
           temp="$RUNNER_TEMP"
@@ -163,7 +168,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.package }}
+          name: ${{ matrix.tarball }}
           path: ${{ env.PLATFORM_TGZ }}
           if-no-files-found: error
           retention-days: 14
@@ -199,25 +204,41 @@ jobs:
               console.log(`${ok ? "ok " : "BAD"} ${label}: ${found}`);
               if (!ok) bad = true;
             };
-            const packages = fs.readdirSync("npm").filter((d) => fs.existsSync(`npm/${d}/package.json`));
-            const required = ["devusher", "devusher-darwin-arm64", "devusher-darwin-x64", "devusher-win32-x64"];
-            for (const d of required) {
-              if (!packages.includes(d)) {
-                console.log(`BAD npm/${d}/package.json: missing`);
+            // Directory npm/<d> holds the package whose tarball npm names <d>-<version>.tgz:
+            // devusher, or @devusher/<p>-<a> in npm/devusher-<p>-<a>.
+            const dirs = fs.readdirSync("npm").filter((d) => fs.existsSync(`npm/${d}/package.json`));
+            const names = new Map(dirs.map((d) => [require(`./npm/${d}/package.json`).name, d]));
+            if (names.size !== dirs.length) {
+              console.log(`BAD two package.json files under npm/ have the same name`);
+              bad = true;
+            }
+            const required = ["devusher", "@devusher/darwin-arm64", "@devusher/darwin-x64", "@devusher/win32-x64"];
+            for (const name of required) {
+              if (!names.has(name)) {
+                console.log(`BAD ${name}: no package.json under npm/ has this name`);
                 bad = true;
               }
             }
-            for (const d of packages) {
-              check(`npm/${d}/package.json version`, require(`./npm/${d}/package.json`).version);
+            for (const [name, d] of names) {
+              const pkg = require(`./npm/${d}/package.json`);
+              check(`${name} (npm/${d}) version`, pkg.version);
+              if (name.replace(/^@/, "").replace("/", "-") !== d) {
+                console.log(`BAD ${name}: its directory is npm/${d}, its tarball is not ${d}-${want}.tgz`);
+                bad = true;
+              }
+              if (name.startsWith("@") && pkg.publishConfig?.access !== "public") {
+                console.log(`BAD ${name}: publishConfig.access is not "public"`);
+                bad = true;
+              }
             }
             const optional = require("./npm/devusher/package.json").optionalDependencies || {};
-            const platforms = packages.filter((d) => d !== "devusher");
+            const platforms = [...names.keys()].filter((name) => name !== "devusher");
             for (const p of platforms) {
-              check(`optionalDependencies.${p} in npm/devusher/package.json`, optional[p]);
+              check(`optionalDependencies["${p}"] in npm/devusher/package.json`, optional[p]);
             }
             for (const p of Object.keys(optional)) {
               if (!platforms.includes(p)) {
-                console.log(`BAD optionalDependencies.${p}: there is no npm/${p}`);
+                console.log(`BAD optionalDependencies["${p}"]: no package under npm/ has this name`);
                 bad = true;
               }
             }

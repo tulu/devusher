@@ -11,7 +11,7 @@ breaking changes).
 
 ### Added
 
-- Windows on x64 is now supported, with the new npm package `devusher-win32-x64`: a native window
+- Windows on x64 is now supported, with the new npm package `@devusher/win32-x64`: a native window
   with WebView2 webviews, a menu bar (File, View, Tabs) and keyboard shortcuts with Ctrl:
   Ctrl+1..9, Ctrl+R or F5, Alt+Left, Alt+Right, Ctrl+Shift+I or F12. The shortcuts work wherever
   the keyboard focus is, also in a tab whose service is down. See "Known limitations on Windows" in
@@ -23,12 +23,14 @@ breaking changes).
   the platform (`⌘1` and `Cmd+R` on macOS, `Ctrl+1` and `Ctrl+R` on Windows).
 - On Windows on ARM64, the `devusher` npm package says that only x64 builds exist.
 - CI runs `clippy-windows` and `test-windows` on Windows (informational).
-- The Release workflow also builds `devusher-win32-x64` on Windows, and checks that all four npm
+- The Release workflow also builds `@devusher/win32-x64` on Windows, and checks that all four npm
   packages have the version of `Cargo.toml`. `scripts/build-npm.sh` builds it on Windows, in Git
   Bash.
 
 ### Changed
 
+- The platform packages are now published under the `@devusher` scope: `@devusher/darwin-arm64`,
+  `@devusher/darwin-x64` and `@devusher/win32-x64`.
 - The README and docs describe devusher on macOS and Windows, with the shortcuts of both.
 - Text files are checked out with LF line endings on every platform (`.gitattributes`).
 - The `fmt` CI job runs on Linux; `clippy` and `test` still run on macOS.
