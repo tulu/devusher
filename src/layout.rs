@@ -2,9 +2,6 @@
 //! the conversion of those rectangles to Cocoa coordinates. No GUI calls, so
 //! everything here is compiled and tested on every platform.
 
-use wry::dpi::{LogicalPosition, LogicalSize};
-use wry::Rect;
-
 pub const SIDEBAR_WIDTH: u32 = 240;
 pub const TOOLBAR_HEIGHT: u32 = 40;
 
@@ -15,15 +12,6 @@ pub struct Bounds {
     pub y: u32,
     pub width: u32,
     pub height: u32,
-}
-
-impl Bounds {
-    pub fn to_rect(self) -> Rect {
-        Rect {
-            position: LogicalPosition::new(self.x, self.y).into(),
-            size: LogicalSize::new(self.width, self.height).into(),
-        }
-    }
 }
 
 /// Where each webview goes, in logical pixels.

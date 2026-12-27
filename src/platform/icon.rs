@@ -1,5 +1,5 @@
-//! Shrinking the embedded application icon to the sizes Windows shows in the
-//! title bar and the taskbar.
+//! Shrinking the embedded application icon to the sizes Windows and Linux
+//! show in the title bar and the taskbar.
 //!
 //! Pure, so it is unit tested on every platform.
 

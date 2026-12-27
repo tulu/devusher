@@ -1,6 +1,6 @@
-//! The plain wry child webview that every platform but macOS uses for a
-//! `Pane`. The platform file (`generic.rs`, `windows.rs`) adds `Pane::build`,
-//! which calls [`Pane::build_in`] with its own `WebContext`.
+//! The plain wry child webview that every platform but macOS and Linux uses
+//! for a `Pane`. The platform file (`generic.rs`, `windows.rs`) adds
+//! `Pane::build`, which calls [`Pane::build_in`] with its own `WebContext`.
 
 use tao::window::Window;
 use wry::{WebContext, WebView, WebViewBuilder};
@@ -29,7 +29,7 @@ impl Pane {
             None => builder,
         };
         let webview = configure(builder)
-            .with_bounds(bounds.to_rect())
+            .with_bounds(super::rect(bounds))
             .with_visible(visible)
             .build()
             .map_err(|err| err.to_string())?;
@@ -41,7 +41,7 @@ impl Pane {
     }
 
     pub fn set_bounds(&self, bounds: Bounds) {
-        let _ = self.webview.set_bounds(bounds.to_rect());
+        let _ = self.webview.set_bounds(super::rect(bounds));
     }
 
     pub fn set_visible(&self, visible: bool) {

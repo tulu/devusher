@@ -324,6 +324,7 @@ name = "devusher"
 version = "0.2.0"
 dependencies = [
  "block",
+ "gtk",
  "muda",
  "objc",
  "png",

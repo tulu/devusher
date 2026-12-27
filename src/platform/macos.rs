@@ -5,19 +5,16 @@
 // objc 0.2's `sel!`/`msg_send!` expand to `cfg(feature = "cargo-clippy")`.
 #![allow(unexpected_cfgs)]
 
-use std::io;
-use std::os::unix::net::UnixStream;
-use std::path::Path;
 use std::ptr::NonNull;
 use std::sync::OnceLock;
-use std::time::Duration;
 
 use objc::runtime::{Object, Sel};
+use tao::dpi::LogicalSize;
 use tao::event_loop::{EventLoopBuilder, EventLoopProxy};
 use tao::window::{Window, WindowBuilder};
 use wry::{WebView, WebViewBuilder};
 
-use super::Stream;
+pub use super::socket::connect_unix;
 use crate::ipc::Source;
 use crate::layout::{cocoa_frame, Bounds, Frame};
 use crate::UserEvent;
@@ -56,7 +53,7 @@ impl Pane {
             height: bounds.height,
         };
         let webview = configure(WebViewBuilder::new_as_child(&host))
-            .with_bounds(fill.to_rect())
+            .with_bounds(super::rect(fill))
             .build()
             .map_err(|err| err.to_string())?;
         follow_container(&webview);
@@ -89,6 +86,11 @@ pub fn configure_event_loop(_builder: &mut EventLoopBuilder<UserEvent>) {}
 pub fn configure_window(builder: WindowBuilder) -> WindowBuilder {
     use tao::platform::macos::WindowBuilderExtMacOS;
     builder.with_automatic_window_tabbing(false)
+}
+
+/// The whole inner size: the menu bar is the global one.
+pub fn content_size(window: &Window) -> LogicalSize<u32> {
+    window.inner_size().to_logical(window.scale_factor())
 }
 
 /// The application icon, embedded so the binary needs no files at runtime.
@@ -143,14 +145,6 @@ pub fn setup_after_first_webview() -> Result<(), String> {
 pub fn open_inspector(webview: &WebView) {
     prefer_docked_inspector();
     webview.open_devtools();
-}
-
-/// Connects to a unix socket (the Docker daemon, for example).
-pub fn connect_unix(path: &Path, timeout: Duration) -> io::Result<Box<dyn Stream>> {
-    let stream = UnixStream::connect(path)?;
-    stream.set_read_timeout(Some(timeout))?;
-    stream.set_write_timeout(Some(timeout))?;
-    Ok(Box::new(stream))
 }
 
 #[repr(C)]
