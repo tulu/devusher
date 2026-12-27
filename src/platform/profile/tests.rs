@@ -108,6 +108,73 @@ fn empty_or_relative_xdg_values_count_as_missing() {
     }
 }
 
+fn desktop(data_home: Option<&Path>, home: Option<&Path>) -> Option<DesktopFiles> {
+    desktop_files(
+        data_home.map(|path| path.as_os_str().to_owned()),
+        home.map(|path| path.as_os_str().to_owned()),
+    )
+}
+
+#[test]
+fn the_desktop_files_go_under_xdg_data_home_first() {
+    let data_home = absolute("data");
+    assert_eq!(
+        desktop(Some(&data_home), Some(&absolute("acme"))),
+        Some(DesktopFiles {
+            entry: data_home.join("applications").join("devusher.desktop"),
+            icon: data_home.join("devusher").join("icon.png"),
+        })
+    );
+}
+
+#[test]
+fn without_xdg_data_home_the_desktop_files_go_under_home_local_share() {
+    let share = absolute("acme").join(".local").join("share");
+    assert_eq!(
+        desktop(None, Some(&absolute("acme"))),
+        Some(DesktopFiles {
+            entry: share.join("applications").join("devusher.desktop"),
+            icon: share.join("devusher").join("icon.png"),
+        })
+    );
+}
+
+#[test]
+fn a_data_home_with_spaces_is_kept_as_is() {
+    let data_home = absolute("acme data");
+    let files = desktop(Some(&data_home), None).unwrap();
+    assert_eq!(
+        files.entry,
+        data_home.join("applications").join("devusher.desktop")
+    );
+    assert_eq!(files.icon, data_home.join("devusher").join("icon.png"));
+}
+
+#[test]
+fn without_xdg_data_home_or_home_there_are_no_desktop_files() {
+    assert_eq!(desktop(None, None), None);
+    for value in ["", "data", ".local/share"] {
+        assert_eq!(
+            desktop(Some(Path::new(value)), Some(Path::new(value))),
+            None,
+            "{value:?}"
+        );
+    }
+    let home = absolute("acme");
+    let files = desktop(Some(Path::new("data")), Some(&home)).unwrap();
+    assert!(files.entry.starts_with(home.join(".local").join("share")));
+}
+
+#[test]
+fn the_icon_is_next_to_the_webkitgtk_folder() {
+    let home = absolute("acme");
+    let files = desktop(None, Some(&home)).unwrap();
+    assert_eq!(
+        files.icon.parent(),
+        webkitgtk_directory(None, Some(&home)).parent()
+    );
+}
+
 #[test]
 fn the_two_profiles_never_share_a_folder() {
     let home = absolute("acme");

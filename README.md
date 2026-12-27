@@ -29,8 +29,9 @@
 
 > [!NOTE]
 > devusher is in early development and runs on macOS (Apple Silicon and Intel) and on Windows 11
-> (x64) for now; Linux is not supported yet. On Windows, read the
-> [known limitations](#known-limitations-on-windows).
+> (x64) for now; on Linux it has no npm package yet and is built from source. On Windows and on
+> Linux, read the known limitations ([Windows](#known-limitations-on-windows),
+> [Linux](#known-limitations-on-linux)).
 
 ## 🤔 Why devusher
 
@@ -49,10 +50,14 @@ It only observes: it never starts, stops or restarts your processes, so it works
 - **Three kinds of check.** A TCP port, an HTTP health endpoint or a Docker container's state.
 - **Tabs that keep their state.** They load lazily, and scroll, forms and SPA routes survive switching.
 - **A clear empty state.** A service that does not answer shows a "not loaded" page with the URL, and the tab loads by itself when the service is back.
-- **Groups and shortcuts.** Collapsible sidebar groups, `Cmd+1..9` on macOS (`Ctrl+1..9` on Windows), reload, history and the developer tools.
-- **Browser basics.** Back, forward and reload buttons, a read-only address bar and the developer tools: on macOS a Web Inspector docked inside each tab, on Windows the WebView2 DevTools in their own window.
+- **Groups and shortcuts.** Collapsible sidebar groups, `Cmd+1..9` on macOS (`Ctrl+1..9` on
+  Windows and Linux), reload, history and the developer tools.
+- **Browser basics.** Back, forward and reload buttons, a read-only address bar and the developer
+  tools: on macOS a Web Inspector docked inside each tab, on Linux developer tools docked at the
+  bottom of the active tab, on Windows the WebView2 DevTools in their own window.
 - **Scriptable.** `--list`, `--check` and `--json` with stable exit codes, for scripts and CI.
-- **Native and light.** One small binary (about 1.8 MB on macOS) using the system webview: WebKit on macOS, WebView2 on Windows. No Electron, no Chrome required.
+- **Native and light.** One small binary (about 1.8 MB on macOS) using the system webview: WebKit
+  on macOS, WebView2 on Windows, WebKitGTK on Linux. No Electron, no Chrome required.
 
 ## 🚀 Quick start
 
@@ -70,8 +75,12 @@ Windows PowerShell, if `npm`, `npx` or `pnpm` fail with "running scripts is disa
 system", see the [known limitations on Windows](#known-limitations-on-windows).
 
 Platform support: devusher runs on macOS (Apple Silicon and Intel) and on Windows 11 (x64) for
-now; Linux is not supported yet. It is developed on macOS 26; other macOS versions have not been
-tried. On Windows it was tried on Windows 11 x64; Windows 10 has not been tried.
+now. On Linux there is no npm package yet: build it from source (see
+[Build from source](#build-from-source)). It is developed on macOS 26; other macOS versions have
+not been tried. On Windows it was tried on Windows 11 x64; Windows 10 has not been tried. On Linux
+the repository owner tried it by hand on Zorin OS 18.2 (based on Ubuntu 24.04, x86_64), in a
+Wayland (GNOME) session and in an Xorg (X11) session; other distributions, desktops and ARM Linux
+have not been tried.
 
 `devusher init`, run in your monorepo root, writes a `devusher.json` with every app whose `dev`
 script sets a port (see the [command line](docs/cli.md#init)). Or write it by hand.
@@ -112,6 +121,18 @@ cargo build --release
 # the binary is target/release/devusher (target\release\devusher.exe on Windows)
 ```
 
+On Linux, install the system packages first. On Ubuntu 22.04 and 24.04:
+
+```sh
+sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev libjavascriptcoregtk-4.1-dev \
+  libsoup-3.0-dev libgtk-3-dev
+```
+
+devusher needs WebKitGTK 2.38 or later. On Ubuntu 22.04 the WebKitGTK of the release pocket (2.36)
+is too old; the one from `jammy-updates` and `jammy-security` is recent enough. To run, devusher
+needs `libwebkit2gtk-4.1-0`, `libjavascriptcoregtk-4.1-0`, `libsoup-3.0-0` and `libgtk-3-0`
+(`libgtk-3-0t64` on 24.04).
+
 ### Known limitations on Windows
 
 - The `docker` check always reports the service as down: devusher talks to Docker through a unix
@@ -126,9 +147,23 @@ cargo build --release
   run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once, or call `npm.cmd` and `npx.cmd`
   instead.
 
+### Known limitations on Linux
+
+- There is no npm package for Linux yet: build devusher from source (see
+  [Build from source](#build-from-source)). Installed from npm, `devusher` prints
+  `devusher: no prebuilt binary for linux-x64 (supported: darwin-arm64, darwin-x64, win32-x64).
+  See https://github.com/tulu/devusher` and exits with 1, unless `DEVUSHER_BINARY` is set to the
+  absolute path of a binary (one built from source, for example), which it then runs.
+- Links that open a new window (`target="_blank"`) are ignored, as on macOS; devusher has a single
+  window.
+- The `docker` check talks to Docker through a unix socket, as on macOS: the `unix://` address in
+  `DOCKER_HOST`, otherwise `~/.docker/run/docker.sock` if it exists, otherwise
+  `/var/run/docker.sock`. A `DOCKER_HOST` with another scheme (`tcp://`, `ssh://`) reports the
+  service as down (see [Checks and status dots](docs/checks.md)).
+
 ## ⌨️ Shortcuts
 
-| Action | macOS | Windows |
+| Action | macOS | Windows and Linux |
 |---|---|---|
 | Go to the n-th service in the sidebar | `Cmd+1` … `Cmd+9` | `Ctrl+1` … `Ctrl+9` |
 | Reload the active tab | `Cmd+R` | `Ctrl+R` or `F5` |

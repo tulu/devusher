@@ -1,6 +1,7 @@
 //! Linux: WebKitGTK webviews (wry) in one `gtk::Layout` below a GTK menu bar,
 //! sharing one website data folder under the XDG data directory, keyboard
-//! shortcuts that work wherever the keyboard focus is, and the window icon.
+//! shortcuts that work wherever the keyboard focus is, and the window icon,
+//! with the desktop entry the desktop needs to show it.
 //!
 //! Not verified on a Linux desktop yet: CI builds, lints and tests it.
 //!
@@ -19,7 +20,7 @@
 //! items with their shortcut: it has no `gtk::AccelGroup`.
 
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gtk::gdk;
@@ -31,8 +32,9 @@ use tao::platform::unix::WindowExtUnix;
 use tao::window::{Window, WindowBuilder};
 use wry::{WebContext, WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
 
-use super::app_icon::AppIcon;
-use super::profile::webkitgtk_data_directory;
+use super::app_icon::{AppIcon, APP_ICON_PNG};
+use super::desktop_entry::{desktop_entry, needs_writing};
+use super::profile::{desktop_files, webkitgtk_data_directory};
 use super::shortcuts::{self, gtk_mnemonic, Modifiers, Shortcut, COMMANDS, TAB_SHORTCUTS};
 use crate::ipc::Source;
 use crate::layout::Bounds;
@@ -169,9 +171,13 @@ pub fn configure_event_loop(_builder: &mut EventLoopBuilder<UserEvent>) {}
 /// Window icon size, in pixels: the desktop shrinks it where it shows it.
 const WINDOW_ICON_SIZE: u32 = 128;
 
-/// The application icon of the window. Without it the window keeps the
-/// default icon and says why on stderr.
+/// The application icon of the window, and the desktop entry that lets the
+/// desktop show it (see `install_desktop_entry`). Either one failing is said
+/// on stderr and does not stop devusher.
 pub fn configure_window(builder: WindowBuilder) -> WindowBuilder {
+    if let Err(err) = install_desktop_entry() {
+        eprintln!("devusher: cannot install the desktop entry: {err}");
+    }
     match AppIcon::decode().and_then(|icon| icon.icon(WINDOW_ICON_SIZE)) {
         Ok(icon) => builder.with_window_icon(Some(icon)),
         Err(err) => {
@@ -179,6 +185,43 @@ pub fn configure_window(builder: WindowBuilder) -> WindowBuilder {
             builder
         }
     }
+}
+
+/// Writes the embedded icon and `devusher.desktop` naming it (see
+/// `desktop_entry` and `profile::desktop_files`): the dock and the window
+/// switcher only show the window's icon through a desktop entry that matches
+/// the window. The desktop reads the entry when the window appears, so this
+/// runs before the window is built. An entry without devusher's marker was
+/// installed by the user or by a package and is left alone.
+fn install_desktop_entry() -> Result<(), String> {
+    let files = desktop_files(std::env::var_os("XDG_DATA_HOME"), std::env::var_os("HOME"))
+        .ok_or("neither XDG_DATA_HOME nor HOME is an absolute path")?;
+    let exe =
+        std::env::current_exe().map_err(|err| format!("cannot find the executable: {err}"))?;
+    let entry = desktop_entry(&exe, &files.icon)?;
+    if std::fs::read(&files.icon).ok().as_deref() != Some(APP_ICON_PNG) {
+        write_file(&files.icon, APP_ICON_PNG)?;
+    }
+    let existing = match std::fs::read(&files.entry) {
+        Ok(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => return Err(format!("cannot read {}: {err}", files.entry.display())),
+    };
+    if needs_writing(existing.as_deref(), &entry) {
+        write_file(&files.entry, entry.as_bytes())?;
+    }
+    Ok(())
+}
+
+/// Writes `contents` to `path`, creating its folder.
+fn write_file(path: &Path, contents: &[u8]) -> Result<(), String> {
+    let write = || {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, contents)
+    };
+    write().map_err(|err| format!("cannot write {}: {err}", path.display()))
 }
 
 /// The icon is set by `configure_window`, on the window itself.

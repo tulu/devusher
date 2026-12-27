@@ -5,8 +5,7 @@
 - Stable Rust, installed with [rustup](https://rustup.rs) (`rust-toolchain.toml` selects it). On
   Windows, rustup's default MSVC toolchain, which needs the Visual Studio C++ Build Tools.
 - Python 3 for the demo servers (standard library only).
-- macOS or Windows. Linux only builds the generic fallback (no menu or shortcuts) and is not
-  supported yet.
+- macOS, Windows or Linux. On Linux, the WebKitGTK and GTK development packages (see "On Linux").
 
 ## Build and test
 
@@ -31,6 +30,22 @@ devusher has been run on Windows 11 x64 and, built from source, on Windows 11 AR
 machine; CI runs on GitHub's `windows-latest` runner. See the
 [known limitations on Windows](README.md#known-limitations-on-windows).
 
+### On Linux
+
+Install the system packages first. On Ubuntu 22.04 and 24.04 (on 22.04 with `jammy-updates`, as
+devusher needs WebKitGTK 2.38 or later):
+
+```sh
+sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev libjavascriptcoregtk-4.1-dev \
+  libsoup-3.0-dev libgtk-3-dev
+```
+
+Then `cargo build`, `cargo clippy --all-targets -- -D warnings` and `cargo test` work as on macOS.
+The CI jobs `clippy-linux` and `test-linux` run the same commands and are informational for now.
+The repository owner tried devusher by hand on Zorin OS 18.2 (based on Ubuntu 24.04, x86_64), in a
+Wayland (GNOME) session and in an Xorg (X11) session. See the
+[known limitations on Linux](README.md#known-limitations-on-linux).
+
 ## Continuous integration
 
 Every pull request (and every push to `main`) runs GitHub Actions (`.github/workflows/ci.yml`):
@@ -39,11 +54,13 @@ Every pull request (and every push to `main`) runs GitHub Actions (`.github/work
   (`cargo clippy --all-targets -- -D warnings`) and `test` (`cargo test`).
 - On Windows, informational: `clippy-windows` and `test-windows` run the same clippy and
   `cargo test` commands on `windows-latest`.
-- On Linux, informational: `check-linux` runs `cargo check --all-targets` to confirm the
-  platform-generic code compiles.
+- On Linux, informational: `clippy-linux` and `test-linux` run the same clippy and `cargo test`
+  commands on `ubuntu-latest`, after installing the WebKitGTK and GTK packages; `check-linux`
+  runs `cargo check --all-targets`.
 
 Running the three commands from "Build and test" locally before pushing avoids red PRs. A change
-under `src/platform/` should also pass `clippy-windows` and `test-windows`.
+under `src/platform/` should also pass `clippy-windows`, `test-windows`, `clippy-linux` and
+`test-linux`.
 
 `.github/workflows/release.yml` builds the npm tarballs on macOS and Windows (see "Releasing"). It
 runs on `v*` tags, by hand (`workflow_dispatch`), and on pull requests that change it,
@@ -175,11 +192,13 @@ manual, done by the owner with `npm publish`:
 ## Code layout
 
 - `src/platform/` is the only place in production code with `#[cfg(target_os = ...)]` or
-  `#[cfg(unix)]`; `macos.rs`, `windows.rs` and `generic.rs` (Linux for now) export the same items
-  (the contract is documented in `platform/mod.rs`), including `connect_unix` for the Docker
-  socket, which is unsupported on Windows. `shortcuts.rs`, `icon.rs` and `profile.rs` are the pure
-  parts of `windows.rs` (the Windows shortcuts, the icon sizes and the WebView2 data folder), unit
-  tested on every platform.
+  `#[cfg(unix)]`; `macos.rs`, `windows.rs`, `linux.rs` and `generic.rs` (any other OS) export the
+  same items (the contract is documented in `platform/mod.rs`), including `connect_unix` for the
+  Docker socket (`socket.rs` on macOS and Linux), which is unsupported on Windows. `shortcuts.rs`,
+  `icon.rs` and `profile.rs` are the pure parts of `windows.rs` and `linux.rs` (the shortcuts both
+  share, the icon sizes, the WebView2 and WebKitGTK data folders and where the Linux desktop entry
+  goes), and `desktop_entry.rs` builds that entry's text for `linux.rs`; all are unit tested on
+  every platform.
 - `layout.rs` is pure geometry, `app.rs` holds the window, tabs and health handling, `config.rs`,
   `groups.rs`, `health.rs`, `http.rs` and `ipc.rs` are GUI-free. `groups.rs` turns `group` into
   the sidebar's sections; only the display order (and with it `Cmd+1..9`) comes from there,
@@ -213,7 +232,8 @@ manual, done by the owner with `npm publish`:
   is only read, after that script reports an http(s) page.
 - Shortcuts are handled natively, not by injected scripts: on macOS every shortcut belongs to the
   native menu; on Windows `windows.rs` matches key presses from WebView2 (`AcceleratorKeyPressed`)
-  and from devusher's own windows against `shortcuts.rs`, and the menu only labels them.
+  and from devusher's own windows against `shortcuts.rs`, and the menu only labels them; on Linux
+  `linux.rs` does the same with the window's GTK key presses.
 - In debug builds, right-click > Inspect Element also works on the sidebar and the toolbar (cramped:
   their containers are 240 px wide and 40 px high); release builds only allow inspecting tabs.
 

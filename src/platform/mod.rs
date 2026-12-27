@@ -47,7 +47,8 @@
 //! `Pane` on Windows and the other OSes; `socket` is `connect_unix` wherever
 //! unix sockets exist; `app_icon` decodes the embedded icon for Windows and
 //! Linux; `shortcuts`, `icon` and `profile` are pure parts of `windows.rs`
-//! and `linux.rs`, also built for the unit tests on every OS.
+//! and `linux.rs`, and `desktop_entry` of `linux.rs`, also built for the unit
+//! tests on every OS.
 
 use wry::dpi::{LogicalPosition, LogicalSize};
 
@@ -95,6 +96,8 @@ mod socket;
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 mod app_icon;
 
+#[cfg(any(target_os = "linux", test))]
+mod desktop_entry;
 #[cfg(any(target_os = "windows", target_os = "linux", test))]
 mod icon;
 #[cfg(any(target_os = "windows", target_os = "linux", test))]

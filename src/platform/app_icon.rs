@@ -6,7 +6,7 @@ use tao::window::Icon;
 use super::icon::downscale;
 
 /// The application icon, embedded so the binary needs no files at runtime.
-const APP_ICON_PNG: &[u8] = include_bytes!("../../assets/icon.png");
+pub const APP_ICON_PNG: &[u8] = include_bytes!("../../assets/icon.png");
 
 /// The embedded PNG as RGBA pixels.
 pub struct AppIcon {
