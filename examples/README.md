@@ -96,10 +96,10 @@ Windows: `echo $LASTEXITCODE` in PowerShell, `echo %ERRORLEVEL%` in `cmd`).
 The example [`devusher.json`](devusher.json) lists every demo service, plus
 `https://example.com` with `"check": "none"` (grey dot), a service with a very long name and three
 services that show the `http` and `docker` checks. It has more than nine tabs, so the `Cmd+1..9`
-hints (`Ctrl+1..9` on Windows) stop at the ninth. Its services are in three groups ("demo apps",
-"edge cases", "checks"), with example.com ungrouped. External links (demo apps) comes after Slow
-start (edge cases) in the file, yet the sidebar lists it with the other demo apps, and `Cmd+6`
-(`Ctrl+6` on Windows) opens it.
+hints (`Ctrl+1..9` on Windows and Linux) stop at the ninth. Its services are in three groups
+("demo apps", "edge cases", "checks"), with example.com ungrouped. External links (demo apps) comes
+after Slow start (edge cases) in the file, yet the sidebar lists it with the other demo apps, and
+`Cmd+6` (`Ctrl+6` on Windows and Linux) opens it.
 
 | Port | Service | What it is for |
 |---|---|---|
@@ -114,7 +114,7 @@ start (edge cases) in the file, yet the sidebar lists it with the other demo app
 | 8109 | Redirect | `/` answers 302 to `/landed`: the address field shows `/landed` |
 | 8110 | Frame-hostile | `X-Frame-Options: DENY` and a restrictive CSP: still loads, shortcuts still work |
 | 8111 | Cookies | Persistent and session cookies plus a visit counter: what survives quit and reopen |
-| 8112 | External links | On macOS, `target=_blank` links do nothing (devusher opens no new windows) and must not crash; on Windows they open a separate window, handled by the WebView2 runtime, outside devusher's sidebar and tabs. The off-origin link opens in the same tab |
+| 8112 | External links | On macOS and Linux, `target=_blank` links do nothing (devusher opens no new windows) and must not crash; on Windows they open a separate window, handled by the WebView2 runtime, outside devusher's sidebar and tabs. The off-origin link opens in the same tab |
 | 8101 | Healthy page | `check: "http"` on `/health`, which Page A answers with 200 `ok`: green dot, and the tab shows Page A |
 | 8113 | Unhealthy API | `check: "http"` on `/health`, which answers 503 while `/` is a normal page: the dot is red, but the server answers, so the tab loads its page normally |
 | 8180 | Docker demo | `check: "docker"` on the container `devusher-demo`, with `url` `http://127.0.0.1:8180`: red dot and the "not loaded" page unless that container is running and publishes port 8180 |
