@@ -29,9 +29,9 @@
     "test": "node --test test/"
   },
   "optionalDependencies": {
-    "devusher-darwin-arm64": "0.2.0",
-    "devusher-darwin-x64": "0.2.0",
-    "devusher-win32-x64": "0.2.0"
+    "@devusher/darwin-arm64": "0.2.0",
+    "@devusher/darwin-x64": "0.2.0",
+    "@devusher/win32-x64": "0.2.0"
   },
   "engines": {
     "node": ">=18"

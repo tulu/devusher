@@ -7,6 +7,8 @@ const path = require("path");
 const { spawn } = require("child_process");
 
 const REPO_URL = "https://github.com/tulu/devusher";
+// The binary for <platform>-<arch> is in the optional dependency @devusher/<platform>-<arch>.
+const SCOPE = "@devusher";
 const SUPPORTED = ["darwin-arm64", "darwin-x64", "win32-x64"];
 const FORWARDED_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
 
@@ -45,7 +47,7 @@ function resolveBinary({ platform, arch, env, resolve }) {
   }
 
   const target = `${platform}-${arch}`;
-  const pkg = `devusher-${target}`;
+  const pkg = `${SCOPE}/${target}`;
   const file = platform === "win32" ? "devusher.exe" : "devusher";
   const binary = tryResolve(resolve, `${pkg}/bin/${file}`);
   if (binary) {
@@ -63,7 +65,7 @@ function resolveBinary({ platform, arch, env, resolve }) {
   }
   if (target === "win32-arm64") {
     return {
-      error: `devusher: no prebuilt binary for win32-arm64: only x64 builds exist for Windows. With an x64 build of Node, npm installs devusher-win32-x64 instead, which then runs under emulation; that is untested. See ${REPO_URL}`,
+      error: `devusher: no prebuilt binary for win32-arm64: only x64 builds exist for Windows. With an x64 build of Node, npm installs ${SCOPE}/win32-x64 instead, which then runs under emulation; that is untested. See ${REPO_URL}`,
     };
   }
   return {

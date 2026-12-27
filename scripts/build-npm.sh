@@ -46,17 +46,20 @@ fi
 exe=""
 case "$target" in
   aarch64-apple-darwin)
-    platform_pkg="devusher-darwin-arm64"
+    platform_pkg="@devusher/darwin-arm64"
+    platform_slug="devusher-darwin-arm64"
     target_arch="arm64"
     target_host="macos"
     ;;
   x86_64-apple-darwin)
-    platform_pkg="devusher-darwin-x64"
+    platform_pkg="@devusher/darwin-x64"
+    platform_slug="devusher-darwin-x64"
     target_arch="x86_64"
     target_host="macos"
     ;;
   x86_64-pc-windows-msvc)
-    platform_pkg="devusher-win32-x64"
+    platform_pkg="@devusher/win32-x64"
+    platform_slug="devusher-win32-x64"
     target_arch="x86_64"
     target_host="windows"
     exe=".exe"
@@ -71,8 +74,10 @@ if [[ "$target_host" != "$host" ]]; then
   exit 1
 fi
 
+# npm names the tarball of @devusher/<p>-<a> devusher-<p>-<a>-<version>.tgz; the package directory
+# and the release artifact share that devusher-<p>-<a> name.
 main_dir="npm/devusher"
-platform_dir="npm/$platform_pkg"
+platform_dir="npm/$platform_slug"
 dest="dist/npm"
 
 # The sub() drops a CR: a Windows checkout can turn Cargo.toml into CRLF.
@@ -109,6 +114,16 @@ check_version "$main_dir/package.json version" "$(json_field "$main_dir/package.
 check_version "$platform_dir/package.json version" "$(json_field "$platform_dir/package.json" version)"
 check_version "optionalDependencies.$platform_pkg in $main_dir/package.json" \
   "$(json_field "$main_dir/package.json" "optionalDependencies.$platform_pkg")"
+platform_name="$(json_field "$platform_dir/package.json" name)"
+if [[ "$platform_name" != "$platform_pkg" ]]; then
+  echo "build-npm: $platform_dir/package.json name is \"$platform_name\", expected \"$platform_pkg\"" >&2
+  mismatch=1
+fi
+platform_access="$(json_field "$platform_dir/package.json" publishConfig.access)"
+if [[ "$platform_access" != "public" ]]; then
+  echo "build-npm: $platform_dir/package.json publishConfig.access is \"$platform_access\", expected \"public\" (a scoped package is private by default)" >&2
+  mismatch=1
+fi
 if [[ "$mismatch" -ne 0 ]]; then
   exit 1
 fi
@@ -145,7 +160,7 @@ cp LICENSE "$platform_dir/LICENSE"
 
 mkdir -p "$dest"
 main_tgz="$root/$dest/devusher-$version.tgz"
-platform_tgz="$root/$dest/$platform_pkg-$version.tgz"
+platform_tgz="$root/$dest/$platform_slug-$version.tgz"
 rm -f "$main_tgz" "$platform_tgz"
 (cd "$main_dir" && npm pack --silent --pack-destination "$root/$dest" >/dev/null)
 (cd "$platform_dir" && npm pack --silent --pack-destination "$root/$dest" >/dev/null)
@@ -158,7 +173,7 @@ for tgz in "$main_tgz" "$platform_tgz"; do
 done
 
 echo
-echo "Packed for $target (not published):"
+echo "Packed devusher and $platform_pkg for $target (not published):"
 for tgz in "$main_tgz" "$platform_tgz"; do
   printf '  %s  %s bytes\n' "$tgz" "$(file_size "$tgz")"
 done

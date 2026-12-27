@@ -105,8 +105,8 @@ test("the binary of the platform package is found", () => {
       return `/repo/node_modules/${request}`;
     },
   });
-  assert.deepEqual(result, { path: "/repo/node_modules/devusher-darwin-arm64/bin/devusher" });
-  assert.deepEqual(requests, ["devusher-darwin-arm64/bin/devusher"]);
+  assert.deepEqual(result, { path: "/repo/node_modules/@devusher/darwin-arm64/bin/devusher" });
+  assert.deepEqual(requests, ["@devusher/darwin-arm64/bin/devusher"]);
 });
 
 test("the binary of the Intel platform package is found", () => {
@@ -120,18 +120,24 @@ test("the binary of the Intel platform package is found", () => {
       return `/repo/node_modules/${request}`;
     },
   });
-  assert.deepEqual(result, { path: "/repo/node_modules/devusher-darwin-x64/bin/devusher" });
-  assert.deepEqual(requests, ["devusher-darwin-x64/bin/devusher"]);
+  assert.deepEqual(result, { path: "/repo/node_modules/@devusher/darwin-x64/bin/devusher" });
+  assert.deepEqual(requests, ["@devusher/darwin-x64/bin/devusher"]);
 });
 
 test("a missing platform package on a supported platform says it is not installed", () => {
   const result = resolveBinary({ platform: "darwin", arch: "arm64", env: {}, resolve: noResolve });
-  assert.match(result.error, /^devusher: devusher-darwin-arm64 is not installed/);
+  assert.equal(
+    result.error,
+    "devusher: @devusher/darwin-arm64 is not installed (an optional dependency of devusher). Reinstall devusher without skipping optional dependencies. See https://github.com/tulu/devusher",
+  );
 });
 
 test("a missing Intel platform package says it is not installed", () => {
   const result = resolveBinary({ platform: "darwin", arch: "x64", env: {}, resolve: noResolve });
-  assert.match(result.error, /^devusher: devusher-darwin-x64 is not installed/);
+  assert.equal(
+    result.error,
+    "devusher: @devusher/darwin-x64 is not installed (an optional dependency of devusher). Reinstall devusher without skipping optional dependencies. See https://github.com/tulu/devusher",
+  );
 });
 
 test("an Intel platform package without its binary is a broken install", () => {
@@ -142,7 +148,7 @@ test("an Intel platform package without its binary is a broken install", () => {
     resolve: (request) =>
       request.endsWith("/package.json") ? `/repo/node_modules/${request}` : noResolve(request),
   });
-  assert.match(result.error, /^devusher: broken install: devusher-darwin-x64 /);
+  assert.match(result.error, /^devusher: broken install: @devusher\/darwin-x64 /);
 });
 
 test("a platform package without its binary is a broken install", () => {
@@ -153,7 +159,7 @@ test("a platform package without its binary is a broken install", () => {
     resolve: (request) =>
       request.endsWith("/package.json") ? `/repo/node_modules/${request}` : noResolve(request),
   });
-  assert.match(result.error, /^devusher: broken install: devusher-darwin-arm64 /);
+  assert.match(result.error, /^devusher: broken install: @devusher\/darwin-arm64 /);
   assert.match(result.error, /Reinstall devusher/);
 });
 
@@ -168,13 +174,16 @@ test("the binary of the Windows platform package is devusher.exe", () => {
       return `/repo/node_modules/${request}`;
     },
   });
-  assert.deepEqual(result, { path: "/repo/node_modules/devusher-win32-x64/bin/devusher.exe" });
-  assert.deepEqual(requests, ["devusher-win32-x64/bin/devusher.exe"]);
+  assert.deepEqual(result, { path: "/repo/node_modules/@devusher/win32-x64/bin/devusher.exe" });
+  assert.deepEqual(requests, ["@devusher/win32-x64/bin/devusher.exe"]);
 });
 
 test("a missing Windows platform package says it is not installed", () => {
   const result = resolveBinary({ platform: "win32", arch: "x64", env: {}, resolve: noResolve });
-  assert.match(result.error, /^devusher: devusher-win32-x64 is not installed/);
+  assert.equal(
+    result.error,
+    "devusher: @devusher/win32-x64 is not installed (an optional dependency of devusher). Reinstall devusher without skipping optional dependencies. See https://github.com/tulu/devusher",
+  );
 });
 
 test("a Windows platform package without devusher.exe is a broken install", () => {
@@ -187,8 +196,31 @@ test("a Windows platform package without devusher.exe is a broken install", () =
   });
   assert.match(
     result.error,
-    /^devusher: broken install: devusher-win32-x64 is installed but has no bin\/devusher\.exe\. /,
+    /^devusher: broken install: @devusher\/win32-x64 is installed but has no bin\/devusher\.exe\. /,
   );
+});
+
+test("the platform packages looked up are the optional dependencies of devusher", () => {
+  const { optionalDependencies } = require("../package.json");
+  const looked = [
+    ["darwin", "arm64"],
+    ["darwin", "x64"],
+    ["win32", "x64"],
+  ].map(([platform, arch]) => {
+    const requests = [];
+    resolveBinary({
+      platform,
+      arch,
+      env: {},
+      resolve: (request) => {
+        requests.push(request);
+        return `/repo/node_modules/${request}`;
+      },
+    });
+    return requests[0].replace(/\/bin\/[^/]+$/, "");
+  });
+  assert.deepEqual(looked, ["@devusher/darwin-arm64", "@devusher/darwin-x64", "@devusher/win32-x64"]);
+  assert.deepEqual(Object.keys(optionalDependencies).sort(), looked);
 });
 
 test("DEVUSHER_BINARY also wins on Windows", () => {
@@ -205,7 +237,7 @@ test("Windows on ARM64 says only x64 builds exist and that emulation is untested
   const result = resolveBinary({ platform: "win32", arch: "arm64", env: {}, resolve: noResolve });
   assert.equal(
     result.error,
-    "devusher: no prebuilt binary for win32-arm64: only x64 builds exist for Windows. With an x64 build of Node, npm installs devusher-win32-x64 instead, which then runs under emulation; that is untested. See https://github.com/tulu/devusher",
+    "devusher: no prebuilt binary for win32-arm64: only x64 builds exist for Windows. With an x64 build of Node, npm installs @devusher/win32-x64 instead, which then runs under emulation; that is untested. See https://github.com/tulu/devusher",
   );
 });
 
