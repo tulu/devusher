@@ -50,13 +50,14 @@ Wayland (GNOME) session and in an Xorg (X11) session. See the
 
 Every pull request (and every push to `main`) runs GitHub Actions (`.github/workflows/ci.yml`):
 
-- Required: `fmt` (`cargo fmt --check`, on Linux), and on macOS `clippy`
-  (`cargo clippy --all-targets -- -D warnings`) and `test` (`cargo test`).
-- On Windows, informational: `clippy-windows` and `test-windows` run the same clippy and
-  `cargo test` commands on `windows-latest`.
+Every job is named `<task>-<os>`, except `fmt`, which does not depend on the OS.
+
+- Required: `fmt` (`cargo fmt --check`, on Linux), and on macOS `clippy-macos`
+  (`cargo clippy --all-targets -- -D warnings`) and `test-macos` (`cargo test`).
+- On Windows, required: `clippy-windows` and `test-windows` run the same clippy and `cargo test`
+  commands on `windows-latest`.
 - On Linux, informational: `clippy-linux` and `test-linux` run the same clippy and `cargo test`
-  commands on `ubuntu-latest`, after installing the WebKitGTK and GTK packages; `check-linux`
-  runs `cargo check --all-targets`.
+  commands on `ubuntu-latest`, after installing the WebKitGTK and GTK packages.
 
 Running the three commands from "Build and test" locally before pushing avoids red PRs. A change
 under `src/platform/` should also pass `clippy-windows`, `test-windows`, `clippy-linux` and
