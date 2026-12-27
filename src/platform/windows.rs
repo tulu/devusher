@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use tao::dpi::LogicalSize;
 use tao::event_loop::{EventLoopBuilder, EventLoopProxy};
 use tao::platform::windows::{
     EventLoopBuilderExtWindows, WindowBuilderExtWindows, WindowExtWindows,
@@ -35,7 +36,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{IsChild, MSG, WM_KEYDOWN, WM_SYSKEYDOWN};
 use wry::{WebContext, WebView, WebViewBuilder, WebViewExtWindows};
 
-use super::icon::downscale;
+use super::app_icon::AppIcon;
 use super::profile::webview_data_directory;
 use super::shortcuts::{self, Key, Modifiers, Shortcut, COMMANDS, TAB_SHORTCUTS};
 use super::Stream;
@@ -192,8 +193,6 @@ fn in_main_window(hwnd: HWND) -> bool {
     })
 }
 
-/// The application icon, embedded so the binary needs no files at runtime.
-const APP_ICON_PNG: &[u8] = include_bytes!("../../assets/icon.png");
 /// Title bar and taskbar icon sizes, in pixels: twice their size at 100 %
 /// scaling, so Windows only ever shrinks them.
 const WINDOW_ICON_SIZE: u32 = 32;
@@ -214,36 +213,13 @@ pub fn configure_window(builder: WindowBuilder) -> WindowBuilder {
 }
 
 fn app_icons() -> Result<(Icon, Icon), String> {
-    let (rgba, width, height) = decode_icon()?;
-    let icon = |size| {
-        let pixels = downscale(&rgba, width, height, size)
-            .ok_or_else(|| format!("the icon is smaller than {size} pixels"))?;
-        Icon::from_rgba(pixels, size, size).map_err(|err| err.to_string())
-    };
-    Ok((icon(WINDOW_ICON_SIZE)?, icon(TASKBAR_ICON_SIZE)?))
+    let icon = AppIcon::decode()?;
+    Ok((icon.icon(WINDOW_ICON_SIZE)?, icon.icon(TASKBAR_ICON_SIZE)?))
 }
 
-/// The embedded PNG as RGBA pixels, with its width and height.
-fn decode_icon() -> Result<(Vec<u8>, u32, u32), String> {
-    let mut decoder = png::Decoder::new(APP_ICON_PNG);
-    decoder.set_transformations(png::Transformations::normalize_to_color8());
-    let mut reader = decoder.read_info().map_err(|err| err.to_string())?;
-    let mut buffer = vec![0; reader.output_buffer_size()];
-    let frame = reader
-        .next_frame(&mut buffer)
-        .map_err(|err| err.to_string())?;
-    let pixels = &buffer[..frame.buffer_size()];
-    let rgba = match frame.color_type {
-        png::ColorType::Rgba => pixels.to_vec(),
-        png::ColorType::Rgb => pixels
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .flat_map(|&[red, green, blue]| [red, green, blue, u8::MAX])
-            .collect(),
-        other => return Err(format!("the icon is {other:?}, not RGB or RGBA")),
-    };
-    Ok((rgba, frame.width, frame.height))
+/// The whole inner size: the menu bar is outside it.
+pub fn content_size(window: &Window) -> LogicalSize<u32> {
+    window.inner_size().to_logical(window.scale_factor())
 }
 
 /// The icon is set by `configure_window`, on the window itself.

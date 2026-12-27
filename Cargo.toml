@@ -41,6 +41,13 @@ windows = { version = "0.58", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# The version tao 0.30 and wry 0.45 use: the container of the webviews, the
+# menu bar and the key presses of the main window.
+gtk = "0.18"
+# Decodes the embedded icon for the window, as on Windows.
+png = "0.17"
+
 [profile.release]
 strip = true
 lto = "thin"

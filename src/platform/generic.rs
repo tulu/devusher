@@ -1,22 +1,29 @@
-//! Fallback for every OS other than macOS and Windows (Linux for now).
+//! Fallback for every OS other than macOS, Windows and Linux.
 //!
 //! Compile-only and unverified: nobody has run devusher on these platforms
 //! yet. It uses wry's plain child webviews and has no native menu, so there
 //! are no keyboard shortcuts.
 
+#[cfg(not(unix))]
 use std::io;
+#[cfg(not(unix))]
 use std::path::Path;
+#[cfg(not(unix))]
 use std::time::Duration;
 
+use tao::dpi::LogicalSize;
 use tao::event_loop::{EventLoopBuilder, EventLoopProxy};
 use tao::window::{Window, WindowBuilder};
 use wry::{WebView, WebViewBuilder};
 
+#[cfg(not(unix))]
 use super::Stream;
 use crate::layout::Bounds;
 use crate::UserEvent;
 
 pub use super::child::Pane;
+#[cfg(unix)]
+pub use super::socket::connect_unix;
 
 pub const MODIFIER_HINT: &str = "Ctrl+";
 pub const MODIFIER_TEXT: &str = "Ctrl+";
@@ -38,7 +45,11 @@ pub fn configure_window(builder: WindowBuilder) -> WindowBuilder {
     builder
 }
 
-// Linux icons come with their own phase.
+/// The whole inner size: there is no menu bar.
+pub fn content_size(window: &Window) -> LogicalSize<u32> {
+    window.inner_size().to_logical(window.scale_factor())
+}
+
 pub fn set_app_icon() -> Result<(), String> {
     Ok(())
 }
@@ -60,14 +71,6 @@ pub fn install_menu(
 
 pub fn open_inspector(webview: &WebView) {
     webview.open_devtools();
-}
-
-#[cfg(unix)]
-pub fn connect_unix(path: &Path, timeout: Duration) -> io::Result<Box<dyn Stream>> {
-    let stream = std::os::unix::net::UnixStream::connect(path)?;
-    stream.set_read_timeout(Some(timeout))?;
-    stream.set_write_timeout(Some(timeout))?;
-    Ok(Box::new(stream))
 }
 
 #[cfg(not(unix))]

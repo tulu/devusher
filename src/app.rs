@@ -16,7 +16,7 @@ use crate::ipc::{
 };
 use crate::layout::{layout, Layout};
 use crate::log::{health_transition, ignored_message, reach_transition, sender, Logger};
-use crate::platform::{open_inspector, Pane, MODIFIER_HINT, MODIFIER_TEXT};
+use crate::platform::{content_size, open_inspector, Pane, MODIFIER_HINT, MODIFIER_TEXT};
 use crate::UserEvent;
 
 /// Shortest gap between two `location.href` probes on the same tab, so a page
@@ -525,7 +525,7 @@ fn should_show_placeholder_on_status_change(previous: Status, new: Status) -> bo
 }
 
 fn window_layout(window: &Window) -> Layout {
-    let size = window.inner_size().to_logical::<u32>(window.scale_factor());
+    let size = content_size(window);
     layout(size.width, size.height)
 }
 

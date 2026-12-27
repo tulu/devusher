@@ -1,6 +1,6 @@
-//! The plain wry child webview that every platform but macOS uses for a
-//! `Pane`. The platform file (`generic.rs`, `windows.rs`) adds `Pane::build`,
-//! which calls [`Pane::build_in`] with its own `WebContext`.
+//! The plain wry child webview that every platform but macOS and Linux uses
+//! for a `Pane`. The platform file (`generic.rs`, `windows.rs`) adds
+//! `Pane::build`, which calls [`Pane::build_in`] with its own `WebContext`.
 
 use tao::window::Window;
 use wry::{WebContext, WebView, WebViewBuilder};

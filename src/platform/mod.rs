@@ -1,8 +1,8 @@
 //! Everything that depends on the operating system. This is the only place in
 //! `src/` allowed to contain `#[cfg(target_os = ...)]`.
 //!
-//! Contract: `macos.rs`, `windows.rs` and `generic.rs` (every other OS, Linux
-//! for now) export the same items with the same signatures, re-exported from
+//! Contract: `macos.rs`, `windows.rs`, `linux.rs` and `generic.rs` (every
+//! other OS) export the same items with the same signatures, re-exported from
 //! here:
 //!
 //! - `Pane`: one child webview occupying a rectangle of the window.
@@ -21,6 +21,9 @@
 //!   options for the event loop, applied before it is built.
 //! - `configure_window(WindowBuilder) -> WindowBuilder`: platform options for
 //!   the main window, applied before it is built.
+//! - `content_size(&Window) -> LogicalSize<u32>`: the size of the area the
+//!   panes share, in logical pixels: the window's inner size, less a menu bar
+//!   that is inside it (Linux).
 //! - `set_app_icon() -> Result<(), String>`: sets the application icon from the
 //!   PNG embedded in the binary, where `configure_window` does not; main
 //!   thread only.
@@ -39,16 +42,19 @@
 //!   `ErrorKind::Unsupported` error. Needs no display, so the headless modes
 //!   may call it.
 //!
-//! The other modules have no `cfg` inside: `child` is the plain wry webview
-//! behind `Pane` on Windows and Linux; `shortcuts`, `icon` and `profile` are
-//! pure parts of `windows.rs`, also built for the unit tests on every OS.
+//! The other modules have no `cfg(target_os)` inside, except `allow(dead_code)`
+//! on items only one platform uses: `child` is the plain wry webview behind
+//! `Pane` on Windows and the other OSes; `socket` is `connect_unix` wherever
+//! unix sockets exist; `app_icon` decodes the embedded icon for Windows and
+//! Linux; `shortcuts`, `icon` and `profile` are pure parts of `windows.rs`
+//! and `linux.rs`, also built for the unit tests on every OS.
 
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::{
-    configure_event_loop, configure_window, connect_unix, install_menu, open_inspector,
-    set_app_icon, setup_after_first_webview, Pane, MODIFIER_HINT, MODIFIER_TEXT,
+    configure_event_loop, configure_window, connect_unix, content_size, install_menu,
+    open_inspector, set_app_icon, setup_after_first_webview, Pane, MODIFIER_HINT, MODIFIER_TEXT,
 };
 
 #[cfg(target_os = "windows")]
@@ -56,26 +62,40 @@ mod windows;
 // `self::`: the `windows` crate has the same name.
 #[cfg(target_os = "windows")]
 pub use self::windows::{
-    configure_event_loop, configure_window, connect_unix, install_menu, open_inspector,
-    set_app_icon, setup_after_first_webview, Pane, MODIFIER_HINT, MODIFIER_TEXT,
+    configure_event_loop, configure_window, connect_unix, content_size, install_menu,
+    open_inspector, set_app_icon, setup_after_first_webview, Pane, MODIFIER_HINT, MODIFIER_TEXT,
 };
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::{
+    configure_event_loop, configure_window, connect_unix, content_size, install_menu,
+    open_inspector, set_app_icon, setup_after_first_webview, Pane, MODIFIER_HINT, MODIFIER_TEXT,
+};
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 mod generic;
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 pub use generic::{
-    configure_event_loop, configure_window, connect_unix, install_menu, open_inspector,
-    set_app_icon, setup_after_first_webview, Pane, MODIFIER_HINT, MODIFIER_TEXT,
+    configure_event_loop, configure_window, connect_unix, content_size, install_menu,
+    open_inspector, set_app_icon, setup_after_first_webview, Pane, MODIFIER_HINT, MODIFIER_TEXT,
 };
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod child;
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(unix)]
+mod socket;
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+mod app_icon;
+
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
 mod icon;
-#[cfg(any(target_os = "windows", test))]
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
 mod profile;
-#[cfg(any(target_os = "windows", test))]
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
 mod shortcuts;
 
 /// A connected byte stream, as returned by `connect_unix`.

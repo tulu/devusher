@@ -45,7 +45,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test
 
-  # Informational: only checks that the platform-generic code compiles.
+  # Informational: only checks that the code compiles on Linux. `clippy-linux`
+  # checks the same and more; kept until the owner retires it.
   check-linux:
     runs-on: ubuntu-latest
     steps:
@@ -62,6 +63,46 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --all-targets
+
+  # Informational until Linux support is finished and these jobs have run
+  # stably for a while; they will become required checks later. The packages
+  # are the WebKitGTK 4.1 (>= 2.38), GTK 3 and libsoup 3 headers that wry,
+  # tao and gtk link against, under the same names on Ubuntu 22.04 and later.
+  clippy-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system packages for wry
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libjavascriptcoregtk-4.1-dev \
+            libsoup-3.0-dev \
+            libgtk-3-dev \
+            pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --all-targets -- -D warnings
+
+  test-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system packages for wry
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libjavascriptcoregtk-4.1-dev \
+            libsoup-3.0-dev \
+            libgtk-3-dev \
+            pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test
 
   # Informational until the Windows jobs have run stably for a while; they will
   # become required checks later.
