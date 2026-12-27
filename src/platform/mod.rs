@@ -49,6 +49,10 @@
 //! Linux; `shortcuts`, `icon` and `profile` are pure parts of `windows.rs`
 //! and `linux.rs`, also built for the unit tests on every OS.
 
+use wry::dpi::{LogicalPosition, LogicalSize};
+
+use crate::layout::Bounds;
+
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
@@ -97,6 +101,16 @@ mod icon;
 mod profile;
 #[cfg(any(target_os = "windows", target_os = "linux", test))]
 mod shortcuts;
+
+/// `bounds` as wry's rectangle, in logical pixels. Linux positions its
+/// webviews itself.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+fn rect(bounds: Bounds) -> wry::Rect {
+    wry::Rect {
+        position: LogicalPosition::new(bounds.x, bounds.y).into(),
+        size: LogicalSize::new(bounds.width, bounds.height).into(),
+    }
+}
 
 /// A connected byte stream, as returned by `connect_unix`.
 pub trait Stream: std::io::Read + std::io::Write {}

@@ -29,7 +29,7 @@ impl Pane {
             None => builder,
         };
         let webview = configure(builder)
-            .with_bounds(bounds.to_rect())
+            .with_bounds(super::rect(bounds))
             .with_visible(visible)
             .build()
             .map_err(|err| err.to_string())?;
@@ -41,7 +41,7 @@ impl Pane {
     }
 
     pub fn set_bounds(&self, bounds: Bounds) {
-        let _ = self.webview.set_bounds(bounds.to_rect());
+        let _ = self.webview.set_bounds(super::rect(bounds));
     }
 
     pub fn set_visible(&self, visible: bool) {

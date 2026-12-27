@@ -53,7 +53,7 @@ impl Pane {
             height: bounds.height,
         };
         let webview = configure(WebViewBuilder::new_as_child(&host))
-            .with_bounds(fill.to_rect())
+            .with_bounds(super::rect(fill))
             .build()
             .map_err(|err| err.to_string())?;
         follow_container(&webview);
