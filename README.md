@@ -74,7 +74,7 @@ Windows PowerShell, if `npm`, `npx` or `pnpm` fail with "running scripts is disa
 system", see the [known limitations on Windows](#known-limitations-on-windows).
 
 npm installs the binary for macOS (Apple Silicon and Intel), Windows x64 and Linux x64 (glibc).
-On Linux, devusher needs glibc 2.35 or newer and WebKitGTK 2.38 or newer. On Ubuntu and Debian,
+On Linux, devusher needs glibc 2.34 or newer and WebKitGTK 2.38 or newer. On Ubuntu and Debian,
 install the runtime libraries with apt:
 
 ```sh
