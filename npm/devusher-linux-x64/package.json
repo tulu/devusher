@@ -1,6 +1,6 @@
 {
   "name": "@devusher/linux-x64",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "The devusher binary for Linux on x64. Install devusher, not this package.",
   "homepage": "https://github.com/tulu/devusher#readme",
   "bugs": "https://github.com/tulu/devusher/issues",
