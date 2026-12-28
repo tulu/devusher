@@ -41,14 +41,22 @@
 //!   write timeouts. On platforms without unix sockets it returns an
 //!   `ErrorKind::Unsupported` error. Needs no display, so the headless modes
 //!   may call it.
+//! - `docker_default_endpoints(home: Option<&Path>) -> Vec<DockerEndpoint>`:
+//!   the Docker daemon addresses to try when `DOCKER_HOST` is unset: the unix
+//!   socket on macOS and Linux, the named pipes on Windows.
+//! - `connect_docker(endpoint: &DockerEndpoint, timeout: Duration) ->
+//!   io::Result<Box<dyn Stream>>`: connects to `endpoint`. A pipe on unix, or
+//!   a unix socket on Windows, returns `ErrorKind::Unsupported`. Needs no
+//!   display.
 //!
 //! The other modules have no `cfg(target_os)` inside, except `allow(dead_code)`
 //! on items only one platform uses: `child` is the plain wry webview behind
 //! `Pane` on Windows and the other OSes; `socket` is `connect_unix` wherever
-//! unix sockets exist; `app_icon` decodes the embedded icon for Windows and
-//! Linux; `shortcuts`, `icon` and `profile` are pure parts of `windows.rs`
-//! and `linux.rs`, and `desktop_entry` of `linux.rs`, also built for the unit
-//! tests on every OS.
+//! unix sockets exist; `pipe` is the Windows named-pipe client; `docker` holds
+//! the default endpoint lists; `app_icon` decodes the embedded icon for
+//! Windows and Linux; `shortcuts`, `icon` and `profile` are pure parts of
+//! `windows.rs` and `linux.rs`, and `desktop_entry` of `linux.rs`, also built
+//! for the unit tests on every OS.
 
 use wry::dpi::{LogicalPosition, LogicalSize};
 
@@ -57,34 +65,50 @@ use crate::layout::Bounds;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
+#[allow(unused_imports)]
+pub use macos::connect_unix;
+#[cfg(target_os = "macos")]
 pub use macos::{
-    configure_event_loop, configure_window, connect_unix, content_size, install_menu,
-    open_inspector, set_app_icon, setup_after_first_webview, Pane, MODIFIER_HINT, MODIFIER_TEXT,
+    configure_event_loop, configure_window, connect_docker, content_size, docker_default_endpoints,
+    install_menu, open_inspector, set_app_icon, setup_after_first_webview, Pane, MODIFIER_HINT,
+    MODIFIER_TEXT,
 };
 
 #[cfg(target_os = "windows")]
 mod windows;
 // `self::`: the `windows` crate has the same name.
 #[cfg(target_os = "windows")]
+#[allow(unused_imports)]
+pub use self::windows::connect_unix;
+#[cfg(target_os = "windows")]
 pub use self::windows::{
-    configure_event_loop, configure_window, connect_unix, content_size, install_menu,
-    open_inspector, set_app_icon, setup_after_first_webview, Pane, MODIFIER_HINT, MODIFIER_TEXT,
+    configure_event_loop, configure_window, connect_docker, content_size, docker_default_endpoints,
+    install_menu, open_inspector, set_app_icon, setup_after_first_webview, Pane, MODIFIER_HINT,
+    MODIFIER_TEXT,
 };
 
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
+#[allow(unused_imports)]
+pub use linux::connect_unix;
+#[cfg(target_os = "linux")]
 pub use linux::{
-    configure_event_loop, configure_window, connect_unix, content_size, install_menu,
-    open_inspector, set_app_icon, setup_after_first_webview, Pane, MODIFIER_HINT, MODIFIER_TEXT,
+    configure_event_loop, configure_window, connect_docker, content_size, docker_default_endpoints,
+    install_menu, open_inspector, set_app_icon, setup_after_first_webview, Pane, MODIFIER_HINT,
+    MODIFIER_TEXT,
 };
 
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 mod generic;
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+#[allow(unused_imports)]
+pub use generic::connect_unix;
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 pub use generic::{
-    configure_event_loop, configure_window, connect_unix, content_size, install_menu,
-    open_inspector, set_app_icon, setup_after_first_webview, Pane, MODIFIER_HINT, MODIFIER_TEXT,
+    configure_event_loop, configure_window, connect_docker, content_size, docker_default_endpoints,
+    install_menu, open_inspector, set_app_icon, setup_after_first_webview, Pane, MODIFIER_HINT,
+    MODIFIER_TEXT,
 };
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
@@ -92,6 +116,11 @@ mod child;
 
 #[cfg(unix)]
 mod socket;
+
+#[cfg(target_os = "windows")]
+mod pipe;
+
+pub(crate) mod docker;
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 mod app_icon;
@@ -115,7 +144,7 @@ fn rect(bounds: Bounds) -> wry::Rect {
     }
 }
 
-/// A connected byte stream, as returned by `connect_unix`.
+/// A connected byte stream, as returned by `connect_unix` and `connect_docker`.
 pub trait Stream: std::io::Read + std::io::Write {}
 
 impl<T: std::io::Read + std::io::Write> Stream for T {}

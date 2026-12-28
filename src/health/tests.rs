@@ -589,41 +589,77 @@ fn a_hanging_check_does_not_delay_the_others() {
 }
 
 #[test]
-fn docker_socket_discovery() {
+fn docker_endpoint_resolution() {
     let home = std::env::temp_dir().join(format!("devusher-docker-home-{}", std::process::id()));
-    let desktop = home.join(".docker/run/docker.sock");
     let _ = fs::remove_dir_all(&home);
 
-    // DOCKER_HOST wins when it is a unix:// address.
     assert_eq!(
-        docker_socket(Some("unix:///tmp/d.sock"), Some(&home)),
-        Some(PathBuf::from("/tmp/d.sock"))
+        docker_endpoints(Some("unix:///tmp/d.sock"), Some(&home)),
+        vec![DockerEndpoint::Unix(PathBuf::from("/tmp/d.sock"))]
     );
-    // Any other scheme, or an empty path, means unreachable.
+    assert_eq!(
+        docker_endpoints(Some("npipe:////./pipe/acme"), Some(&home)),
+        vec![DockerEndpoint::Pipe(r"\\.\pipe\acme".to_string())]
+    );
+    assert_eq!(
+        docker_endpoints(Some(r"npipe://\\.\pipe\web"), Some(&home)),
+        vec![DockerEndpoint::Pipe(r"\\.\pipe\web".to_string())]
+    );
     for value in [
         "tcp://127.0.0.1:2375",
         "ssh://me@host",
-        "npipe:////./pipe/x",
         "unix://",
+        "npipe://",
+        "npipe:////./pipe/",
+        "npipe:////./pipe/acme/extra",
         "/var/run/docker.sock",
     ] {
-        assert_eq!(docker_socket(Some(value), Some(&home)), None, "{value}");
+        assert_eq!(
+            docker_endpoints(Some(value), Some(&home)),
+            Vec::<DockerEndpoint>::new(),
+            "{value}"
+        );
     }
-    // Unset (or empty) DOCKER_HOST: the default socket while Docker Desktop's is missing...
-    let default = Some(PathBuf::from("/var/run/docker.sock"));
-    assert_eq!(docker_socket(None, Some(&home)), default);
-    assert_eq!(docker_socket(Some(""), Some(&home)), default);
-    assert_eq!(docker_socket(None, None), default);
 
-    // ...and Docker Desktop's once it exists.
-    fs::create_dir_all(desktop.parent().unwrap()).unwrap();
-    fs::write(&desktop, "").unwrap();
-    assert_eq!(docker_socket(None, Some(&home)), Some(desktop.clone()));
+    // Both default lists are pure enough to assert on every OS.
     assert_eq!(
-        docker_socket(Some("unix:///tmp/d.sock"), Some(&home)),
-        Some(PathBuf::from("/tmp/d.sock"))
+        crate::platform::docker::windows_defaults(),
+        vec![
+            DockerEndpoint::Pipe(r"\\.\pipe\dockerDesktopLinuxEngine".to_string()),
+            DockerEndpoint::Pipe(r"\\.\pipe\docker_engine".to_string()),
+        ]
     );
-    fs::remove_dir_all(&home).unwrap();
+    assert_eq!(
+        crate::platform::docker::unix_defaults(None),
+        vec![DockerEndpoint::Unix(PathBuf::from("/var/run/docker.sock"))]
+    );
+
+    #[cfg(not(windows))]
+    {
+        let desktop = home.join(".docker/run/docker.sock");
+        let default = vec![DockerEndpoint::Unix(PathBuf::from("/var/run/docker.sock"))];
+        assert_eq!(docker_endpoints(None, Some(&home)), default);
+        assert_eq!(docker_endpoints(Some(""), Some(&home)), default);
+        assert_eq!(docker_endpoints(None, None), default);
+        fs::create_dir_all(desktop.parent().unwrap()).unwrap();
+        fs::write(&desktop, "").unwrap();
+        assert_eq!(
+            docker_endpoints(None, Some(&home)),
+            vec![DockerEndpoint::Unix(desktop.clone())]
+        );
+        assert_eq!(
+            docker_endpoints(Some("unix:///tmp/d.sock"), Some(&home)),
+            vec![DockerEndpoint::Unix(PathBuf::from("/tmp/d.sock"))]
+        );
+        fs::remove_dir_all(&home).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        let pipes = crate::platform::docker::windows_defaults();
+        assert_eq!(docker_endpoints(None, Some(&home)), pipes);
+        assert_eq!(docker_endpoints(Some(""), Some(&home)), pipes);
+        assert_eq!(docker_endpoints(None, None), pipes);
+    }
 }
 
 #[test]

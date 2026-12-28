@@ -7,6 +7,10 @@ breaking changes).
 
 ## [Unreleased]
 
+### Added
+
+- The `docker` check on Windows talks to Docker through named pipes.
+
 ## [0.3.0] - 2026-12-28
 
 ### Added

@@ -18,15 +18,15 @@ that is not HTTP). That way an API whose `/health` says 503 still shows its page
 `http` does not support `https://` yet: with an `https://` URL, devusher prints one warning when it
 loads the config and checks the port with `tcp` instead.
 
-`docker` asks the Docker daemon through its unix socket. devusher looks for the socket in this
-order: `DOCKER_HOST` (only `unix://` addresses), `~/.docker/run/docker.sock`, then
+`docker` asks the Docker daemon. On macOS and Linux it uses the unix socket: `DOCKER_HOST` (only
+`unix://` addresses), otherwise `~/.docker/run/docker.sock` if it exists, otherwise
 `/var/run/docker.sock`. With Colima, OrbStack, Rancher Desktop or another setup whose socket is
-elsewhere, launch devusher with `DOCKER_HOST=unix:///path/to/docker.sock`. A `DOCKER_HOST` with
-another scheme (`tcp://`, `ssh://`) counts as unreachable. devusher never starts or stops
-containers, and never runs the `docker` command.
-
-On Windows the `docker` check always reports the service as down: Docker listens on a named pipe
-there, and devusher does not support named pipes yet.
+elsewhere, launch devusher with `DOCKER_HOST=unix:///path/to/docker.sock`. On Windows it uses a
+named pipe: `DOCKER_HOST` (only `npipe://` addresses), otherwise
+`\\.\pipe\dockerDesktopLinuxEngine` and then `\\.\pipe\docker_engine`, using the first that
+connects. Launch with `DOCKER_HOST=npipe:////./pipe/NAME` when the daemon listens on another
+pipe. A `DOCKER_HOST` with another scheme (`tcp://`, `ssh://`, or the other OS's scheme) counts
+as unreachable. devusher never starts or stops containers, and never runs the `docker` command.
 
 A Docker service with no `url` only gets a status dot. Add a `url` (and publish the port with
 `-p`) to get a tab as well: the tab opens the published port and the dot follows the container.

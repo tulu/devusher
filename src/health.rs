@@ -4,7 +4,7 @@
 //! Every service is checked every 2 s, each on its own thread, so a slow
 //! check never delays the others. A service that was up is reported down
 //! after two failed polls in a row. No async runtime: plain threads, `std::net`
-//! and the unix socket from `platform`.
+//! and a Docker daemon connection from `platform`.
 
 use std::fmt;
 use std::net::{Ipv6Addr, SocketAddr, TcpStream, ToSocketAddrs};
@@ -362,26 +362,52 @@ fn connect_share(left: Duration, addresses: usize) -> Option<Duration> {
         .filter(|share| !share.is_zero())
 }
 
-/// The Docker socket to use: `DOCKER_HOST` when it is a `unix://` address,
-/// otherwise `<home>/.docker/run/docker.sock` if it exists (Docker Desktop),
-/// otherwise `/var/run/docker.sock`. `None` means the daemon is unreachable:
-/// `DOCKER_HOST` uses another scheme (`tcp://`, `ssh://`, ...) or an empty
-/// path.
-pub fn docker_socket(docker_host: Option<&str>, home: Option<&Path>) -> Option<PathBuf> {
+/// Where the Docker daemon listens: a unix socket, or a Windows named pipe.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DockerEndpoint {
+    Unix(PathBuf),
+    /// A Win32 pipe path such as `\\.\pipe\docker_engine`.
+    Pipe(String),
+}
+
+/// Endpoints to try, in order. `DOCKER_HOST` when set: `unix://` or
+/// `npipe://` (the latter mapped from `npipe:////./pipe/NAME` to
+/// `\\.\pipe\NAME`). An empty list means the daemon is unreachable:
+/// `DOCKER_HOST` uses another scheme (`tcp://`, `ssh://`, ...), an empty
+/// path, or an `npipe://` address that is not a local pipe. When
+/// `DOCKER_HOST` is unset or empty, the platform defaults from
+/// [`crate::platform::docker_default_endpoints`].
+pub fn docker_endpoints(docker_host: Option<&str>, home: Option<&Path>) -> Vec<DockerEndpoint> {
     match docker_host.filter(|value| !value.is_empty()) {
-        Some(value) => value
-            .strip_prefix("unix://")
-            .filter(|path| !path.is_empty())
-            .map(PathBuf::from),
-        None => {
-            let desktop = home.map(|home| home.join(".docker/run/docker.sock"));
-            Some(
-                desktop
-                    .filter(|path| path.exists())
-                    .unwrap_or_else(|| PathBuf::from("/var/run/docker.sock")),
-            )
-        }
+        Some(value) => parse_docker_host(value).into_iter().collect(),
+        None => crate::platform::docker_default_endpoints(home),
     }
+}
+
+fn parse_docker_host(value: &str) -> Option<DockerEndpoint> {
+    if let Some(path) = value.strip_prefix("unix://") {
+        return (!path.is_empty()).then(|| DockerEndpoint::Unix(PathBuf::from(path)));
+    }
+    if let Some(rest) = value.strip_prefix("npipe://") {
+        return npipe_path(rest).map(DockerEndpoint::Pipe);
+    }
+    None
+}
+
+/// Maps the part of an `npipe://` URL after the scheme to a Win32 pipe path.
+/// `npipe:////./pipe/NAME` leaves `//./pipe/NAME`, which becomes `\\.\pipe\NAME`.
+fn npipe_path(rest: &str) -> Option<String> {
+    if rest.is_empty() {
+        return None;
+    }
+    let normalized = rest.replace('/', "\\");
+    let name = normalized
+        .strip_prefix(r"\\.\pipe\")
+        .or_else(|| normalized.strip_prefix(r".\pipe\"))?;
+    if name.is_empty() || name.contains('\\') {
+        return None;
+    }
+    Some(format!(r"\\.\pipe\{name}"))
 }
 
 /// Maps a Docker `GET /containers/<name>/json` answer to a status: up when
@@ -412,16 +438,32 @@ pub fn docker_status(http_status: u16, body: &[u8]) -> Status {
     }
 }
 
-/// Asks the Docker daemon (socket from [`docker_socket`] and the environment)
-/// whether `container` is up. Never runs the `docker` command.
+/// Asks the Docker daemon (endpoints from [`docker_endpoints`] and the
+/// environment) whether `container` is up. Never runs the `docker` command.
+/// Tries each endpoint until one connects; the whole check (connect, request
+/// and response) stays within [`DOCKER_TIMEOUT`].
 pub fn check_docker(container: &str) -> Status {
     let docker_host = std::env::var("DOCKER_HOST").ok();
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    let Some(socket) = docker_socket(docker_host.as_deref(), home.as_deref()) else {
+    let endpoints = docker_endpoints(docker_host.as_deref(), home.as_deref());
+    if endpoints.is_empty() {
         return Status::Down;
-    };
+    }
     let deadline = Instant::now() + DOCKER_TIMEOUT;
-    let Ok(mut stream) = crate::platform::connect_unix(&socket, DOCKER_TIMEOUT) else {
+    let mut stream = None;
+    for endpoint in &endpoints {
+        let Some(left) = deadline
+            .checked_duration_since(Instant::now())
+            .filter(|left| !left.is_zero())
+        else {
+            return Status::Down;
+        };
+        if let Ok(connected) = crate::platform::connect_docker(endpoint, left) {
+            stream = Some(connected);
+            break;
+        }
+    }
+    let Some(mut stream) = stream else {
         return Status::Down;
     };
     let path = format!("/containers/{container}/json");
