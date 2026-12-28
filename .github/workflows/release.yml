@@ -1,4 +1,4 @@
-# Builds the npm tarballs (macOS and Windows) and uploads them as workflow artifacts.
+# Builds the npm tarballs (macOS, Windows and Linux) and uploads them as workflow artifacts.
 # Publishing is a manual step for now: the owner downloads the tarballs and runs `npm publish`
 # (see CONTRIBUTING.md, "Releasing"). This workflow publishes nothing and uses no secrets.
 name: Release
@@ -59,6 +59,13 @@ jobs:
             tarball: devusher-win32-x64
             arch: x86_64
             binary: devusher.exe
+          # Built on Ubuntu 22.04 to keep the glibc requirement of the binary low.
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+            package: "@devusher/linux-x64"
+            tarball: devusher-linux-x64
+            arch: x86_64
+            binary: devusher
     env:
       TARGET: ${{ matrix.target }}
       PACKAGE: ${{ matrix.package }}
@@ -73,6 +80,28 @@ jobs:
         with:
           targets: ${{ matrix.target }}
       # No rust-cache: release tarballs are built from a clean target directory.
+
+      - name: Install the Linux system packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            libwebkit2gtk-4.1-dev \
+            libjavascriptcoregtk-4.1-dev \
+            libsoup-3.0-dev \
+            libgtk-3-dev \
+            pkg-config \
+            libwebkit2gtk-4.1-0 \
+            libjavascriptcoregtk-4.1-0 \
+            libsoup-3.0-0 \
+            libgtk-3-0
+          webkit="$(pkg-config --modversion webkit2gtk-4.1)"
+          echo "webkit2gtk-4.1: $webkit"
+          if ! pkg-config --atleast-version=2.38 webkit2gtk-4.1; then
+            echo "::error::webkit2gtk-4.1 is $webkit, devusher needs 2.38 or newer"
+            exit 1
+          fi
 
       - name: Build and pack
         run: scripts/build-npm.sh "$TARGET"
@@ -103,7 +132,7 @@ jobs:
           if [[ "$host" == "$ARCH" ]]; then
             echo "The $ARCH binary runs natively on this $host runner."
             echo "ok=true" >> "$GITHUB_OUTPUT"
-          elif arch -"$ARCH" /usr/bin/true 2>/dev/null; then
+          elif [[ "$RUNNER_OS" == "macOS" ]] && arch -"$ARCH" /usr/bin/true 2>/dev/null; then
             echo "The $ARCH binary runs with arch -$ARCH (Rosetta) on this $host runner."
             echo "ok=true" >> "$GITHUB_OUTPUT"
           else
@@ -114,10 +143,36 @@ jobs:
       - name: Smoke test the packed binary
         if: steps.runnable.outputs.ok == 'true'
         run: |
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
+          if [[ "$RUNNER_OS" == "Windows" || "$RUNNER_OS" == "Linux" ]]; then
             run() { "$BIN" "$@"; }
           else
             run() { arch -"$ARCH" "$BIN" "$@"; }
+          fi
+
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            echo "--- ldd"
+            code=0
+            libraries="$(LC_ALL=C ldd "$BIN" 2>&1)" || code=$?
+            echo "$libraries"
+            if grep -q "not found" <<< "$libraries"; then
+              echo "::error::ldd found a missing library for the packed binary"
+              exit 1
+            fi
+            if [[ "$code" -ne 0 ]]; then
+              echo "::error::ldd exited with $code"
+              exit 1
+            fi
+
+            echo "--- glibc"
+            symbols="$(objdump -T "$BIN")"
+            glibc="$(grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' <<< "$symbols" | sort -V | tail -n 1)" || glibc=""
+            if [[ -z "$glibc" ]]; then
+              echo "::error::objdump -T found no GLIBC_ version in the packed binary"
+              exit 1
+            fi
+            line="Highest glibc version required by $PACKAGE: $glibc"
+            echo "$line"
+            printf '%s\n\n' "$line" >> "$GITHUB_STEP_SUMMARY"
           fi
 
           echo "--- --version"
@@ -149,7 +204,7 @@ jobs:
         run: |
           # Git Bash has sha256sum but not necessarily shasum. The output differs slightly:
           # sha256sum prints "hash *path" (binary-mode marker), shasum prints "hash  path".
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
+          if [[ "$RUNNER_OS" == "Windows" || "$RUNNER_OS" == "Linux" ]]; then
             sha256() { sha256sum "$@"; }
           else
             sha256() { shasum -a 256 "$@"; }
@@ -212,7 +267,7 @@ jobs:
               console.log(`BAD two package.json files under npm/ have the same name`);
               bad = true;
             }
-            const required = ["devusher", "@devusher/darwin-arm64", "@devusher/darwin-x64", "@devusher/win32-x64"];
+            const required = ["devusher", "@devusher/darwin-arm64", "@devusher/darwin-x64", "@devusher/linux-x64", "@devusher/win32-x64"];
             for (const name of required) {
               if (!names.has(name)) {
                 console.log(`BAD ${name}: no package.json under npm/ has this name`);

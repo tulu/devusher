@@ -1,26 +1,27 @@
 #!/usr/bin/env bash
 # Builds the npm packages for one target and packs them into dist/npm. It never publishes.
 #
-#   scripts/build-npm.sh [aarch64-apple-darwin | x86_64-apple-darwin | x86_64-pc-windows-msvc]
+#   scripts/build-npm.sh [aarch64-apple-darwin | x86_64-apple-darwin | x86_64-unknown-linux-gnu | x86_64-pc-windows-msvc]
 #
 # Without an argument it builds for the current machine. The macOS targets build on macOS only
-# (codesign), the Windows target on Windows only, in Git Bash.
+# (codesign), the Linux target on Linux only, the Windows target on Windows only, in Git Bash.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 root="$PWD"
 
 usage() {
-  echo "usage: scripts/build-npm.sh [aarch64-apple-darwin | x86_64-apple-darwin | x86_64-pc-windows-msvc]" >&2
+  echo "usage: scripts/build-npm.sh [aarch64-apple-darwin | x86_64-apple-darwin | x86_64-unknown-linux-gnu | x86_64-pc-windows-msvc]" >&2
   exit 1
 }
 
 host_arch="$(uname -m)"
 case "$(uname -s)" in
   Darwin) host="macos" ;;
+  Linux) host="linux" ;;
   MINGW* | MSYS*) host="windows" ;;
   *)
-    echo "build-npm: only runs on macOS, or on Windows in Git Bash (this is $(uname -s) $host_arch)" >&2
+    echo "build-npm: only runs on macOS, on Linux, or on Windows in Git Bash (this is $(uname -s) $host_arch)" >&2
     exit 1
     ;;
 esac
@@ -32,6 +33,14 @@ if [[ $# -eq 1 ]]; then
   target="$1"
 elif [[ "$host" == "windows" ]]; then
   target="x86_64-pc-windows-msvc"
+elif [[ "$host" == "linux" ]]; then
+  case "$host_arch" in
+    x86_64) target="x86_64-unknown-linux-gnu" ;;
+    *)
+      echo "build-npm: no default target for $host_arch; pass one" >&2
+      usage
+      ;;
+  esac
 else
   case "$host_arch" in
     arm64) target="aarch64-apple-darwin" ;;
@@ -56,6 +65,12 @@ case "$target" in
     platform_slug="devusher-darwin-x64"
     target_arch="x86_64"
     target_host="macos"
+    ;;
+  x86_64-unknown-linux-gnu)
+    platform_pkg="@devusher/linux-x64"
+    platform_slug="devusher-linux-x64"
+    target_arch="x86_64"
+    target_host="linux"
     ;;
   x86_64-pc-windows-msvc)
     platform_pkg="@devusher/win32-x64"
@@ -191,6 +206,43 @@ if [[ "$host" == "windows" ]]; then
   if command -v file >/dev/null 2>&1; then
     echo "file: $(file -b "$packed_binary")"
   fi
+  if [[ "$packed_version" != "devusher $version" ]]; then
+    echo "build-npm: --version of the packed binary printed \"$packed_version\", expected \"devusher $version\"" >&2
+    exit 1
+  fi
+
+  echo "--check of a config whose only service has no check (expect exit 0):"
+  printf '{"services":[{"name":"No check","url":"http://127.0.0.1:9","check":"none"}]}\n' \
+    >"$tmp/devusher.json"
+  code=0
+  "$packed_binary" --check "$tmp/devusher.json" || code=$?
+  if [[ "$code" -ne 0 ]]; then
+    echo "build-npm: --check of the packed binary exited with $code, expected 0" >&2
+    exit 1
+  fi
+  exit 0
+fi
+
+if [[ "$host" == "linux" ]]; then
+  echo
+  echo "file: $(file -b "$packed_binary")"
+  # ldd first: a missing library would make --version fail without naming it here.
+  echo "ldd:"
+  code=0
+  libraries="$(LC_ALL=C ldd "$packed_binary" 2>&1)" || code=$?
+  echo "$libraries"
+  if grep -q "not found" <<<"$libraries"; then
+    echo "build-npm: ldd found a missing library for the packed binary" >&2
+    exit 1
+  fi
+  if [[ "$code" -ne 0 ]]; then
+    echo "build-npm: ldd of the packed binary exited with $code" >&2
+    exit 1
+  fi
+
+  packed_version="$("$packed_binary" --version)"
+  echo
+  echo "Packed binary: $packed_version, $(file_size "$packed_binary") bytes, mode $(file_mode "$packed_binary")"
   if [[ "$packed_version" != "devusher $version" ]]; then
     echo "build-npm: --version of the packed binary printed \"$packed_version\", expected \"devusher $version\"" >&2
     exit 1

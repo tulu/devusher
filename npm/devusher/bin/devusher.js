@@ -9,7 +9,7 @@ const { spawn } = require("child_process");
 const REPO_URL = "https://github.com/tulu/devusher";
 // The binary for <platform>-<arch> is in the optional dependency @devusher/<platform>-<arch>.
 const SCOPE = "@devusher";
-const SUPPORTED = ["darwin-arm64", "darwin-x64", "win32-x64"];
+const SUPPORTED = ["darwin-arm64", "darwin-x64", "linux-x64", "win32-x64"];
 const FORWARDED_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
 
 function isFile(file) {

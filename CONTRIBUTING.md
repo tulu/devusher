@@ -63,29 +63,32 @@ Running the three commands from "Build and test" locally before pushing avoids r
 under `src/platform/` should also pass `clippy-windows`, `test-windows`, `clippy-linux` and
 `test-linux`.
 
-`.github/workflows/release.yml` builds the npm tarballs on macOS and Windows (see "Releasing"). It
-runs on `v*` tags, by hand (`workflow_dispatch`), and on pull requests that change it,
-`.gitattributes`, `scripts/build-npm.sh`, `scripts/npm-readme.js`, `README.md` or `npm/`. It never
-publishes.
+`.github/workflows/release.yml` builds the npm tarballs on macOS, Windows and Linux (see
+"Releasing"). It runs on `v*` tags, by hand (`workflow_dispatch`), and on pull requests that
+change it, `.gitattributes`, `scripts/build-npm.sh`, `scripts/npm-readme.js`, `README.md` or
+`npm/`. It never publishes.
 
 ## Building the npm package locally
 
-`npm/` holds four packages: `devusher`, a small Node shim (`bin/devusher.js`, no dependencies, no
+`npm/` holds five packages: `devusher`, a small Node shim (`bin/devusher.js`, no dependencies, no
 install scripts) that finds and runs the binary, and the scoped platform packages
 `@devusher/darwin-arm64` (macOS on Apple Silicon, in `npm/devusher-darwin-arm64`),
-`@devusher/darwin-x64` (macOS on Intel, in `npm/devusher-darwin-x64`) and `@devusher/win32-x64`
+`@devusher/darwin-x64` (macOS on Intel, in `npm/devusher-darwin-x64`), `@devusher/linux-x64`
+(Linux on x64 with glibc, in `npm/devusher-linux-x64`) and `@devusher/win32-x64`
 (Windows on x64, in `npm/devusher-win32-x64`), which contain the binary (`bin/devusher`, or
 `bin/devusher.exe` on Windows) and are optional dependencies of `devusher`. Publishing is manual,
 see "Releasing" below.
 
 ```sh
-(cd npm/devusher && npm test)                # shim and README script tests, with node --test
-scripts/build-npm.sh                         # for this machine; never publishes
-scripts/build-npm.sh x86_64-apple-darwin     # or pick the target: aarch64-apple-darwin, x86_64-apple-darwin
-scripts/build-npm.sh x86_64-pc-windows-msvc  # Windows, in Git Bash
+(cd npm/devusher && npm test)                  # shim and README script tests, with node --test
+scripts/build-npm.sh                           # for this machine; never publishes
+scripts/build-npm.sh x86_64-apple-darwin       # or pick the target: aarch64-apple-darwin, x86_64-apple-darwin
+scripts/build-npm.sh x86_64-unknown-linux-gnu  # Linux
+scripts/build-npm.sh x86_64-pc-windows-msvc    # Windows, in Git Bash
 ```
 
-The macOS targets build on macOS only (the script runs `codesign`), and `x86_64-pc-windows-msvc`
+The macOS targets build on macOS only (the script runs `codesign`), `x86_64-unknown-linux-gnu`
+on Linux only (with the system packages from "On Linux"), and `x86_64-pc-windows-msvc`
 on Windows only, in Git Bash (it needs `node` and `npm` on the `PATH`). For a target other than
 this Mac's, add it once with `rustup target add <target>`. The script checks that the
 `package.json` files of `devusher` and of the target's platform package (and the optional
@@ -96,17 +99,18 @@ and writes two tarballs, ignored by git (npm names the tarball of a scoped packa
 `@` and with `-` for `/`):
 
 - `dist/npm/devusher-<version>.tgz`
-- `dist/npm/devusher-darwin-arm64-<version>.tgz`, `dist/npm/devusher-darwin-x64-<version>.tgz` or
-  `dist/npm/devusher-win32-x64-<version>.tgz`, for `@devusher/darwin-arm64`,
-  `@devusher/darwin-x64` or `@devusher/win32-x64`
+- `dist/npm/devusher-darwin-arm64-<version>.tgz`, `dist/npm/devusher-darwin-x64-<version>.tgz`,
+  `dist/npm/devusher-linux-x64-<version>.tgz` or `dist/npm/devusher-win32-x64-<version>.tgz`, for
+  `@devusher/darwin-arm64`, `@devusher/darwin-x64`, `@devusher/linux-x64` or `@devusher/win32-x64`
 
 On macOS it prints their paths, sizes, the `file` and `codesign -dv` output of the packed binary,
 and runs its `--version` (through Rosetta with `arch -x86_64` for the Intel binary on Apple
 Silicon). The arm64 binary must carry the linker's ad-hoc signature; the x86_64 one is unsigned,
 which Intel Macs and Rosetta accept. On Windows there is no signing step: it prints the paths and
 sizes, checks that the packed `devusher.exe --version` prints the `Cargo.toml` version and that
-`--check` of a config with one unchecked service exits with 0. To try them in a monorepo, install
-both tarballs in one command, with absolute paths:
+`--check` of a config with one unchecked service exits with 0. On Linux it runs the same checks,
+prints the `file` and `ldd` output of the packed binary, and fails if `ldd` lists a library as
+`not found`. To try them in a monorepo, install both tarballs in one command, with absolute paths:
 
 ```sh
 pnpm add -D -w /abs/path/dist/npm/devusher-0.2.0.tgz /abs/path/dist/npm/devusher-darwin-arm64-0.2.0.tgz
@@ -116,13 +120,14 @@ pnpm devusher --version     # or: npx --no-install devusher --version
 ```
 
 On Windows, install `devusher-win32-x64-0.2.0.tgz` instead of the darwin one, with its absolute
-Windows path (`C:\...\dist\npm\...`).
+Windows path (`C:\...\dist\npm\...`). On Linux, install `devusher-linux-x64-0.2.0.tgz`.
 
 The platform tarball is needed: pnpm and npm look up the optional dependency on the registry, get
 a 404 and skip it without a warning. With only `devusher` installed, the shim prints
-`devusher: @devusher/darwin-arm64 is not installed ...` (or `@devusher/win32-x64` on Windows) and
-exits with 1. On Windows on ARM64 it says that only x64 builds exist. To run another binary
-through the shim during development, set `DEVUSHER_BINARY` to its absolute path.
+`devusher: @devusher/darwin-arm64 is not installed ...` (or `@devusher/win32-x64` on Windows,
+`@devusher/linux-x64` on Linux) and exits with 1. On Windows on ARM64 it says that only x64 builds
+exist. To run another binary through the shim during development, set `DEVUSHER_BINARY` to its
+absolute path.
 
 The README shown on npm is the root `README.md`. `npm/devusher/README.md` is generated (and ignored
 by git, like the `LICENSE` copies): `node scripts/npm-readme.js <commit sha>` copies the root
@@ -141,14 +146,15 @@ broken links and images on npm.
 The Release workflow (`.github/workflows/release.yml`) builds the tarballs; publishing is still
 manual, done by the owner with `npm publish`:
 
-- [ ] `main` is green, and `CHANGELOG.md`, `Cargo.toml` and the four `package.json` files
+- [ ] `main` is green, and `CHANGELOG.md`, `Cargo.toml` and the five `package.json` files
   (including the optional dependencies) agree on the version.
 - [ ] Tag the merge commit and push the tag: `git tag v0.2.0 <merge commit>`,
   `git push origin v0.2.0`. The push runs the Release workflow, which fails if the tag is not
   `v` followed by the `Cargo.toml` version. To build without a tag, run it by hand:
   `gh workflow run release.yml --ref main`.
-- [ ] When the run is green, download its four artifacts (`devusher-darwin-arm64`,
-  `devusher-darwin-x64`, `devusher-win32-x64`, `devusher`, named like the tarballs; kept 14 days).
+- [ ] When the run is green, download its five artifacts (`devusher-darwin-arm64`,
+  `devusher-darwin-x64`, `devusher-linux-x64`, `devusher-win32-x64`, `devusher`, named like the
+  tarballs; kept 14 days).
   Each one is a directory holding one tarball:
 
   ```sh
@@ -159,7 +165,8 @@ manual, done by the owner with `npm publish`:
 
   The run's page on GitHub (Actions tab, "Artifacts") offers the same files as zip downloads.
 - [ ] Fallback without the workflow: on macOS, `scripts/build-npm.sh aarch64-apple-darwin` and
-  `scripts/build-npm.sh x86_64-apple-darwin`, and on Windows, in Git Bash,
+  `scripts/build-npm.sh x86_64-apple-darwin`, on Linux,
+  `scripts/build-npm.sh x86_64-unknown-linux-gnu`, and on Windows, in Git Bash,
   `scripts/build-npm.sh x86_64-pc-windows-msvc` (see "Building the npm package locally") write the
   same tarballs to `dist/npm/`; check their names, sizes and the `codesign -dv` output (macOS).
   Build from `main` after the merge, with a clean `README.md`, at a commit that is pushed.
@@ -171,21 +178,22 @@ manual, done by the owner with `npm publish`:
   `devusher`, which must exist: it owns the `@devusher` scope of the platform packages. A scoped
   package is private by default; the platform packages are public through
   `"publishConfig": {"access": "public"}` in their `package.json`, so `npm publish` needs no
-  `--access public`. Before its first release, `npm view @devusher/win32-x64` returns 404.
-- [ ] Publish the three platform packages first (`@devusher/darwin-arm64`, `@devusher/darwin-x64`,
-  `@devusher/win32-x64`), then `devusher`, so the optional dependencies exist when `devusher` is
-  installed (use `dist/npm/` paths for a local build):
+  `--access public`. Before its first release, `npm view @devusher/linux-x64` returns 404.
+- [ ] Publish the four platform packages first (`@devusher/darwin-arm64`, `@devusher/darwin-x64`,
+  `@devusher/linux-x64`, `@devusher/win32-x64`), then `devusher`, so the optional dependencies
+  exist when `devusher` is installed (use `dist/npm/` paths for a local build):
 
   ```sh
   npm publish dist/release/devusher-darwin-arm64/devusher-darwin-arm64-0.2.0.tgz
   npm publish dist/release/devusher-darwin-x64/devusher-darwin-x64-0.2.0.tgz
+  npm publish dist/release/devusher-linux-x64/devusher-linux-x64-0.2.0.tgz
   npm publish dist/release/devusher-win32-x64/devusher-win32-x64-0.2.0.tgz
   npm publish dist/release/devusher/devusher-0.2.0.tgz
   ```
 
   npm asks for the 2FA code. A published version cannot be changed or reused, only deprecated.
-- [ ] In a scratch project, `pnpm add -D devusher` and `pnpm devusher --version`, on macOS and on
-  Windows.
+- [ ] In a scratch project, `pnpm add -D devusher` and `pnpm devusher --version`, on macOS, on
+  Windows and on Linux.
 - [ ] A GitHub release for the tag, with the CHANGELOG section.
 - [x] In a separate PR, update the README: replace the "early development, not published yet"
   note and the "npm packaging is planned" line with the real install commands.
