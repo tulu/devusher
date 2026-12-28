@@ -5,6 +5,7 @@
 // objc 0.2's `sel!`/`msg_send!` expand to `cfg(feature = "cargo-clippy")`.
 #![allow(unexpected_cfgs)]
 
+use std::path::Path;
 use std::ptr::NonNull;
 use std::sync::OnceLock;
 
@@ -14,7 +15,8 @@ use tao::event_loop::{EventLoopBuilder, EventLoopProxy};
 use tao::window::{Window, WindowBuilder};
 use wry::{WebView, WebViewBuilder};
 
-pub use super::socket::connect_unix;
+pub use super::socket::{connect_docker, connect_unix};
+use crate::health::DockerEndpoint;
 use crate::ipc::Source;
 use crate::layout::{cocoa_frame, Bounds, Frame};
 use crate::UserEvent;
@@ -23,6 +25,11 @@ use crate::UserEvent;
 pub const MODIFIER_HINT: &str = "\u{2318}";
 /// `Cmd+R` in sentences and tooltips.
 pub const MODIFIER_TEXT: &str = "Cmd+";
+
+/// Docker Desktop's socket under `home` if it exists, else `/var/run/docker.sock`.
+pub fn docker_default_endpoints(home: Option<&Path>) -> Vec<DockerEndpoint> {
+    super::docker::unix_defaults(home)
+}
 
 /// A child webview and the `NSView` container it lives in.
 ///

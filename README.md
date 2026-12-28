@@ -143,8 +143,6 @@ needs `libwebkit2gtk-4.1-0`, `libjavascriptcoregtk-4.1-0`, `libsoup-3.0-0` and `
 
 ### Known limitations on Windows
 
-- The `docker` check always reports the service as down: devusher talks to Docker through a unix
-  socket, and Docker's named pipe on Windows is not supported yet.
 - Only x64 builds exist. Windows on ARM can run the x64 build under emulation, but that is
   untested. A native ARM64 build from source (see [Build from source](#build-from-source)) was
   tried in a Windows 11 ARM64 virtual machine.

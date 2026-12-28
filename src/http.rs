@@ -2,9 +2,9 @@
 //! no redirects, no TLS.
 //!
 //! Generic over `Read + Write`, so it works on a `TcpStream` as well as on the
-//! Docker unix socket. The caller connects and sets the stream's read and
-//! write timeouts; every function here also gives up once `deadline` has
-//! passed. Errors never panic.
+//! Docker connection. The caller connects and bounds later reads and writes;
+//! every function here also gives up once `deadline` has passed. Errors never
+//! panic.
 
 use std::io::{self, Read, Write};
 use std::time::Instant;

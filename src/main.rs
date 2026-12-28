@@ -65,7 +65,7 @@ pub enum UserEvent {
 
 fn main() -> ExitCode {
     // Everything up to `run` must work without a display: no tao, wry or
-    // `platform::*` calls, except `platform::connect_unix` (Docker checks).
+    // `platform::*` calls, except the Docker connect helpers (Docker checks).
     let options = match cli::parse(std::env::args_os().skip(1)) {
         Ok(Command::Help) => print_and_exit(&cli::help_text(), 0),
         Ok(Command::Version) => print_and_exit(&cli::version_text(), 0),

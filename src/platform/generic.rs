@@ -6,7 +6,6 @@
 
 #[cfg(not(unix))]
 use std::io;
-#[cfg(not(unix))]
 use std::path::Path;
 #[cfg(not(unix))]
 use std::time::Duration;
@@ -23,7 +22,8 @@ use crate::UserEvent;
 
 pub use super::child::Pane;
 #[cfg(unix)]
-pub use super::socket::connect_unix;
+pub use super::socket::{connect_docker, connect_unix};
+use crate::health::DockerEndpoint;
 
 pub const MODIFIER_HINT: &str = "Ctrl+";
 pub const MODIFIER_TEXT: &str = "Ctrl+";
@@ -73,10 +73,34 @@ pub fn open_inspector(webview: &WebView) {
     webview.open_devtools();
 }
 
+/// Unix defaults on a unix fallback OS; no default Docker endpoint otherwise.
+pub fn docker_default_endpoints(home: Option<&Path>) -> Vec<DockerEndpoint> {
+    #[cfg(unix)]
+    {
+        super::docker::unix_defaults(home)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = home;
+        Vec::new()
+    }
+}
+
 #[cfg(not(unix))]
 pub fn connect_unix(_path: &Path, _timeout: Duration) -> io::Result<Box<dyn Stream>> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "unix sockets are not supported on this platform",
+    ))
+}
+
+#[cfg(not(unix))]
+pub fn connect_docker(
+    _endpoint: &DockerEndpoint,
+    _timeout: Duration,
+) -> io::Result<Box<dyn Stream>> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "Docker endpoints are not supported on this platform",
     ))
 }

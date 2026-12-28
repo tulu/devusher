@@ -45,6 +45,7 @@ use crate::layout::Bounds;
 use crate::UserEvent;
 
 pub use super::child::Pane;
+use crate::health::DockerEndpoint;
 
 /// `Ctrl+1` in the sidebar.
 pub const MODIFIER_HINT: &str = "Ctrl+";
@@ -334,9 +335,26 @@ pub fn open_inspector(webview: &WebView) {
     webview.open_devtools();
 }
 
+#[allow(dead_code)]
 pub fn connect_unix(_path: &Path, _timeout: Duration) -> io::Result<Box<dyn Stream>> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "unix sockets are not supported on this platform",
     ))
+}
+
+/// Docker Desktop's Linux-engine pipe, then the default engine pipe.
+pub fn docker_default_endpoints(_home: Option<&Path>) -> Vec<DockerEndpoint> {
+    super::docker::windows_defaults()
+}
+
+/// Connects to `endpoint`. A unix-socket endpoint is not used on Windows.
+pub fn connect_docker(endpoint: &DockerEndpoint, timeout: Duration) -> io::Result<Box<dyn Stream>> {
+    match endpoint {
+        DockerEndpoint::Pipe(path) => super::pipe::connect_pipe(path, timeout),
+        DockerEndpoint::Unix(_) => Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "unix sockets are not supported on this platform",
+        )),
+    }
 }

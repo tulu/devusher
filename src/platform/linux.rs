@@ -40,12 +40,18 @@ use crate::ipc::Source;
 use crate::layout::Bounds;
 use crate::UserEvent;
 
-pub use super::socket::connect_unix;
+pub use super::socket::{connect_docker, connect_unix};
+use crate::health::DockerEndpoint;
 
 /// `Ctrl+1` in the sidebar.
 pub const MODIFIER_HINT: &str = "Ctrl+";
 /// `Ctrl+R` in sentences and tooltips.
 pub const MODIFIER_TEXT: &str = "Ctrl+";
+
+/// Docker Desktop's socket under `home` if it exists, else `/var/run/docker.sock`.
+pub fn docker_default_endpoints(home: Option<&Path>) -> Vec<DockerEndpoint> {
+    super::docker::unix_defaults(home)
+}
 
 thread_local! {
     /// The one web context of every webview: two contexts on the same data
