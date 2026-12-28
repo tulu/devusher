@@ -1,6 +1,6 @@
 {
   "name": "@devusher/darwin-x64",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "The devusher binary for macOS on Intel. Install devusher, not this package.",
   "homepage": "https://github.com/tulu/devusher#readme",
   "bugs": "https://github.com/tulu/devusher/issues",
