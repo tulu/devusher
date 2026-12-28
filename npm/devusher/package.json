@@ -31,6 +31,7 @@
   "optionalDependencies": {
     "@devusher/darwin-arm64": "0.2.0",
     "@devusher/darwin-x64": "0.2.0",
+    "@devusher/linux-x64": "0.2.0",
     "@devusher/win32-x64": "0.2.0"
   },
   "engines": {

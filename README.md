@@ -28,10 +28,9 @@
 </p>
 
 > [!NOTE]
-> devusher is in early development and runs on macOS (Apple Silicon and Intel) and on Windows 11
-> (x64) for now; on Linux it has no npm package yet and is built from source. On Windows and on
-> Linux, read the known limitations ([Windows](#known-limitations-on-windows),
-> [Linux](#known-limitations-on-linux)).
+> devusher is in early development and runs on macOS (Apple Silicon and Intel), on Windows 11
+> (x64) and on Linux (x64, glibc) for now. On Windows and on Linux, read the known limitations
+> ([Windows](#known-limitations-on-windows), [Linux](#known-limitations-on-linux)).
 
 ## 🤔 Why devusher
 
@@ -70,17 +69,26 @@ pnpm devusher          # opens the window
 ```
 
 No script is needed: pnpm runs `devusher` from `node_modules/.bin`. With npm, write
-`npx devusher` instead of `pnpm devusher`. The commands are the same on macOS and Windows; in
+`npx devusher` instead of `pnpm devusher`. The commands are the same on macOS, Windows and Linux; in
 Windows PowerShell, if `npm`, `npx` or `pnpm` fail with "running scripts is disabled on this
 system", see the [known limitations on Windows](#known-limitations-on-windows).
 
-Platform support: devusher runs on macOS (Apple Silicon and Intel) and on Windows 11 (x64) for
-now. On Linux there is no npm package yet: build it from source (see
-[Build from source](#build-from-source)). It is developed on macOS 26; other macOS versions have
-not been tried. On Windows it was tried on Windows 11 x64; Windows 10 has not been tried. On Linux
-the repository owner tried it by hand on Zorin OS 18.2 (based on Ubuntu 24.04, x86_64), in a
-Wayland (GNOME) session and in an Xorg (X11) session; other distributions, desktops and ARM Linux
-have not been tried.
+npm installs the binary for macOS (Apple Silicon and Intel), Windows x64 and Linux x64 (glibc).
+On Linux, devusher needs glibc 2.35 or newer and WebKitGTK 2.38 or newer. On Ubuntu and Debian,
+install the runtime libraries with apt:
+
+```sh
+sudo apt install libwebkit2gtk-4.1-0 libjavascriptcoregtk-4.1-0 libsoup-3.0-0 libgtk-3-0
+```
+
+On Ubuntu 24.04, `libgtk-3-0` is named `libgtk-3-0t64`.
+
+Platform support: devusher runs on macOS (Apple Silicon and Intel), on Windows 11 (x64) and on
+Linux (x64) for now. It is developed on macOS 26; other macOS versions have not been tried. On
+Windows it was tried on Windows 11 x64; Windows 10 has not been tried. On Linux the repository
+owner tried it by hand on Zorin OS 18.2 (based on Ubuntu 24.04, x86_64), in a Wayland (GNOME)
+session and in an Xorg (X11) session; other distributions, desktops and ARM Linux have not been
+tried.
 
 `devusher init`, run in your monorepo root, writes a `devusher.json` with every app whose `dev`
 script sets a port (see the [command line](docs/cli.md#init)). Or write it by hand.
@@ -149,11 +157,6 @@ needs `libwebkit2gtk-4.1-0`, `libjavascriptcoregtk-4.1-0`, `libsoup-3.0-0` and `
 
 ### Known limitations on Linux
 
-- There is no npm package for Linux yet: build devusher from source (see
-  [Build from source](#build-from-source)). Installed from npm, `devusher` prints
-  `devusher: no prebuilt binary for linux-x64 (supported: darwin-arm64, darwin-x64, win32-x64).
-  See https://github.com/tulu/devusher` and exits with 1, unless `DEVUSHER_BINARY` is set to the
-  absolute path of a binary (one built from source, for example), which it then runs.
 - Links that open a new window (`target="_blank"`) are ignored, as on macOS; devusher has a single
   window.
 - The `docker` check talks to Docker through a unix socket, as on macOS: the `unix://` address in

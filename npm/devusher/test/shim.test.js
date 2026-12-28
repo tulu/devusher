@@ -163,6 +163,29 @@ test("a platform package without its binary is a broken install", () => {
   assert.match(result.error, /Reinstall devusher/);
 });
 
+test("the binary of the Linux platform package is found", () => {
+  const requests = [];
+  const result = resolveBinary({
+    platform: "linux",
+    arch: "x64",
+    env: {},
+    resolve: (request) => {
+      requests.push(request);
+      return `/repo/node_modules/${request}`;
+    },
+  });
+  assert.deepEqual(result, { path: "/repo/node_modules/@devusher/linux-x64/bin/devusher" });
+  assert.deepEqual(requests, ["@devusher/linux-x64/bin/devusher"]);
+});
+
+test("a missing Linux platform package says it is not installed", () => {
+  const result = resolveBinary({ platform: "linux", arch: "x64", env: {}, resolve: noResolve });
+  assert.equal(
+    result.error,
+    "devusher: @devusher/linux-x64 is not installed (an optional dependency of devusher). Reinstall devusher without skipping optional dependencies. See https://github.com/tulu/devusher",
+  );
+});
+
 test("the binary of the Windows platform package is devusher.exe", () => {
   const requests = [];
   const result = resolveBinary({
@@ -205,6 +228,7 @@ test("the platform packages looked up are the optional dependencies of devusher"
   const looked = [
     ["darwin", "arm64"],
     ["darwin", "x64"],
+    ["linux", "x64"],
     ["win32", "x64"],
   ].map(([platform, arch]) => {
     const requests = [];
@@ -219,7 +243,12 @@ test("the platform packages looked up are the optional dependencies of devusher"
     });
     return requests[0].replace(/\/bin\/[^/]+$/, "");
   });
-  assert.deepEqual(looked, ["@devusher/darwin-arm64", "@devusher/darwin-x64", "@devusher/win32-x64"]);
+  assert.deepEqual(looked, [
+    "@devusher/darwin-arm64",
+    "@devusher/darwin-x64",
+    "@devusher/linux-x64",
+    "@devusher/win32-x64",
+  ]);
   assert.deepEqual(Object.keys(optionalDependencies).sort(), looked);
 });
 
@@ -242,10 +271,10 @@ test("Windows on ARM64 says only x64 builds exist and that emulation is untested
 });
 
 test("an unsupported platform names the supported ones", () => {
-  const result = resolveBinary({ platform: "linux", arch: "x64", env: {}, resolve: noResolve });
+  const result = resolveBinary({ platform: "linux", arch: "arm64", env: {}, resolve: noResolve });
   assert.equal(
     result.error,
-    "devusher: no prebuilt binary for linux-x64 (supported: darwin-arm64, darwin-x64, win32-x64). See https://github.com/tulu/devusher",
+    "devusher: no prebuilt binary for linux-arm64 (supported: darwin-arm64, darwin-x64, linux-x64, win32-x64). See https://github.com/tulu/devusher",
   );
 });
 
