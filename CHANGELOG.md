@@ -7,9 +7,12 @@ breaking changes).
 
 ## [Unreleased]
 
-### Added
+## [0.3.1] - 2026-12-28
 
-- The `docker` check on Windows talks to Docker through named pipes.
+### Fixed
+
+- The `docker` check always reported the service as down on Windows. It now talks to Docker Desktop
+  through named pipes (`DOCKER_HOST=npipe://...` or the default pipes).
 
 ## [0.3.0] - 2026-12-28
 
@@ -154,7 +157,8 @@ breaking changes).
 - A JSON array is no longer accepted in place of an object, for the whole config or for a service.
 - Control characters (including bidi controls) in `name` and `group` are rejected.
 
-[Unreleased]: https://github.com/tulu/devusher/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/tulu/devusher/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/tulu/devusher/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/tulu/devusher/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/tulu/devusher/compare/v0.1.3...v0.2.0
 [0.1.3]: https://github.com/tulu/devusher/compare/v0.1.2...v0.1.3

@@ -113,14 +113,14 @@ prints the `file` and `ldd` output of the packed binary, and fails if `ldd` list
 `not found`. To try them in a monorepo, install both tarballs in one command, with absolute paths:
 
 ```sh
-pnpm add -D -w /abs/path/dist/npm/devusher-0.3.0.tgz /abs/path/dist/npm/devusher-darwin-arm64-0.3.0.tgz
+pnpm add -D -w /abs/path/dist/npm/devusher-0.3.1.tgz /abs/path/dist/npm/devusher-darwin-arm64-0.3.1.tgz
 # or, with npm workspaces
-npm install -D /abs/path/dist/npm/devusher-0.3.0.tgz /abs/path/dist/npm/devusher-darwin-arm64-0.3.0.tgz
+npm install -D /abs/path/dist/npm/devusher-0.3.1.tgz /abs/path/dist/npm/devusher-darwin-arm64-0.3.1.tgz
 pnpm devusher --version     # or: npx --no-install devusher --version
 ```
 
-On Windows, install `devusher-win32-x64-0.3.0.tgz` instead of the darwin one, with its absolute
-Windows path (`C:\...\dist\npm\...`). On Linux, install `devusher-linux-x64-0.3.0.tgz`.
+On Windows, install `devusher-win32-x64-0.3.1.tgz` instead of the darwin one, with its absolute
+Windows path (`C:\...\dist\npm\...`). On Linux, install `devusher-linux-x64-0.3.1.tgz`.
 
 The platform tarball is needed: pnpm and npm look up the optional dependency on the registry, get
 a 404 and skip it without a warning. With only `devusher` installed, the shim prints
@@ -148,8 +148,8 @@ manual, done by the owner with `npm publish`:
 
 - [ ] `main` is green, and `CHANGELOG.md`, `Cargo.toml` and the five `package.json` files
   (including the optional dependencies) agree on the version.
-- [ ] Tag the merge commit and push the tag: `git tag v0.3.0 <merge commit>`,
-  `git push origin v0.3.0`. The push runs the Release workflow, which fails if the tag is not
+- [ ] Tag the merge commit and push the tag: `git tag v0.3.1 <merge commit>`,
+  `git push origin v0.3.1`. The push runs the Release workflow, which fails if the tag is not
   `v` followed by the `Cargo.toml` version. To build without a tag, run it by hand:
   `gh workflow run release.yml --ref main`.
 - [ ] When the run is green, download its five artifacts (`devusher-darwin-arm64`,
@@ -158,7 +158,7 @@ manual, done by the owner with `npm publish`:
   Each one is a directory holding one tarball:
 
   ```sh
-  gh run list --workflow release.yml --branch v0.3.0   # the run of the tag
+  gh run list --workflow release.yml --branch v0.3.1   # the run of the tag
   gh run download <run-id> --dir dist/release
   shasum -a 256 dist/release/*/*.tgz                   # compare with the run summary
   ```
@@ -184,11 +184,11 @@ manual, done by the owner with `npm publish`:
   exist when `devusher` is installed (use `dist/npm/` paths for a local build):
 
   ```sh
-  npm publish dist/release/devusher-darwin-arm64/devusher-darwin-arm64-0.3.0.tgz
-  npm publish dist/release/devusher-darwin-x64/devusher-darwin-x64-0.3.0.tgz
-  npm publish dist/release/devusher-linux-x64/devusher-linux-x64-0.3.0.tgz
-  npm publish dist/release/devusher-win32-x64/devusher-win32-x64-0.3.0.tgz
-  npm publish dist/release/devusher/devusher-0.3.0.tgz
+  npm publish dist/release/devusher-darwin-arm64/devusher-darwin-arm64-0.3.1.tgz
+  npm publish dist/release/devusher-darwin-x64/devusher-darwin-x64-0.3.1.tgz
+  npm publish dist/release/devusher-linux-x64/devusher-linux-x64-0.3.1.tgz
+  npm publish dist/release/devusher-win32-x64/devusher-win32-x64-0.3.1.tgz
+  npm publish dist/release/devusher/devusher-0.3.1.tgz
   ```
 
   npm asks for the 2FA code. A published version cannot be changed or reused, only deprecated.
