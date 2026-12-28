@@ -7,6 +7,38 @@ breaking changes).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-28
+
+### Added
+
+- Linux on x64 (glibc) is now supported, on X11 and Wayland, with the new npm package
+  `@devusher/linux-x64`: a GTK window with WebKitGTK webviews. It needs WebKitGTK 2.38 or newer
+  and glibc 2.34 or newer (the highest version the release build was measured to require). On
+  Ubuntu and Debian, the runtime libraries are installed with apt. See "Known limitations on
+  Linux" in the README.
+- On Linux, a menu bar (File, View, Tabs) and the same shortcuts as on Windows: Ctrl+1..9,
+  Ctrl+R or F5, Alt+Left, Alt+Right, Ctrl+Shift+I or F12.
+- On Linux, the developer tools open docked at the bottom of the active tab.
+- On Linux, the webviews keep their website data (cookies, cache, local storage) in
+  `$XDG_DATA_HOME/devusher/WebKitGTK` (`~/.local/share/devusher/WebKitGTK` when `XDG_DATA_HOME` is
+  not set).
+- On Linux, the `docker` check talks to Docker over its unix socket, as on macOS.
+- On Linux, devusher writes `devusher.desktop` and its icon in the user's XDG data folder
+  (`applications/devusher.desktop` and `devusher/icon.png`), so the desktop can show the window
+  icon. An existing `devusher.desktop` without devusher's marker comment is left untouched.
+- On Linux, the sidebar hints, the reload button's tooltip and the "not loaded" page show the
+  shortcuts of the platform (`Ctrl+1` and `Ctrl+R`).
+- The `devusher` npm package now installs the Linux x64 binary.
+- The Release workflow also builds `@devusher/linux-x64` on Ubuntu 22.04 and checks with `ldd`
+  that none of its libraries is missing. `scripts/build-npm.sh` builds it on Linux.
+
+### Changed
+
+- The CI jobs are now named `<task>-<os>`, except `fmt`: `clippy` and `test` became
+  `clippy-macos` and `test-macos`. `check-linux` was replaced by `clippy-linux` and `test-linux`
+  (informational).
+- The README and docs describe devusher on macOS, Windows and Linux.
+
 ## [0.2.0] - 2026-12-26
 
 ### Added
@@ -118,7 +150,8 @@ breaking changes).
 - A JSON array is no longer accepted in place of an object, for the whole config or for a service.
 - Control characters (including bidi controls) in `name` and `group` are rejected.
 
-[Unreleased]: https://github.com/tulu/devusher/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/tulu/devusher/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/tulu/devusher/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/tulu/devusher/compare/v0.1.3...v0.2.0
 [0.1.3]: https://github.com/tulu/devusher/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/tulu/devusher/compare/v0.1.1...v0.1.2
